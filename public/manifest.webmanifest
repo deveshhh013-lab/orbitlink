@@ -1,0 +1,17 @@
+{
+  "name": "OrbitLink — Creator Bio & AutoDM",
+  "short_name": "OrbitLink",
+  "description": "Sell e-books, courses, webinars, 1:1 bookings & automate Instagram DMs from one bio link.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0F172A",
+  "theme_color": "#6366F1",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

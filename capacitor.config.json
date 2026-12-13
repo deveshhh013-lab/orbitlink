@@ -1,0 +1,8 @@
+{
+  "appId": "com.orbitlink.app",
+  "appName": "OrbitLink",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
+  }
+}
