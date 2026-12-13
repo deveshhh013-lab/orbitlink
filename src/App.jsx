@@ -150,7 +150,7 @@ export default function App() {
               Sign In
             </button>
             <button onClick={() => setAuthModal('register')} className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold shadow-sm cursor-pointer">
-              Start Free
+              Sign Up Free
             </button>
           </div>
         </div>
