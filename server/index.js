@@ -132,7 +132,7 @@ function creditReferralIfApplicable(referredUser, planId, planAmount) {
   if (!referredUser.referred_by || planAmount <= 0) return null;
   const referrer = db.prepare('SELECT id, full_name FROM users WHERE id = ?').get(referredUser.referred_by);
   if (!referrer) return null;
-  const commissionPct = 20;
+  const commissionPct = 5;
   const commissionAmount = Math.round((planAmount * commissionPct) / 100);
   db.prepare(`
     INSERT INTO referral_commissions (referrer_id, referred_user_id, plan_selected, plan_amount, commission_pct, commission_amount, status)
@@ -141,7 +141,7 @@ function creditReferralIfApplicable(referredUser, planId, planAmount) {
   return { referrer_id: referrer.id, commission_amount: commissionAmount };
 }
 
-function matchAndRunAutoDM(userId, { triggerType, igHandle, commentText }) {
+async function matchAndRunAutoDM(userId, { triggerType, igHandle, commentText, commentId, senderId }) {
   const rules = db.prepare('SELECT * FROM automations WHERE user_id = ? AND active = 1 AND trigger_type = ? ORDER BY id DESC')
     .all(userId, triggerType);
 
@@ -167,18 +167,37 @@ function matchAndRunAutoDM(userId, { triggerType, igHandle, commentText }) {
   }
 
   const cleanHandle = igHandle.startsWith('@') ? igHandle : `@${igHandle}`;
-  const dmText = String(matched.dm_message || '').replace(/\{\{username\}\}/gi, cleanHandle);
+  const baseDm = String(matched.dm_message || '').replace(/\{\{username\}\}/gi, cleanHandle);
+  const fullDmText = matched.cta_url ? `${baseDm}\n${matched.cta_label || 'Open Link'}: ${matched.cta_url}` : baseDm;
   const publicReply = triggerType === 'comment' ? matched.public_reply : '';
 
   const igIntegration = db.prepare('SELECT connected, config_json FROM integrations WHERE user_id = ? AND provider = ?').get(userId, 'instagram');
   const igCfg = igIntegration ? safeJsonParse(igIntegration.config_json, {}) : {};
-  const deliveryMode = igIntegration?.connected && igCfg.access_token ? 'live_api_ready' : 'simulated';
+  let deliveryMode = igIntegration?.connected && igCfg.access_token ? 'live_api_ready' : 'simulated';
+
+  if (igIntegration?.connected && igCfg.access_token && (commentId || senderId)) {
+    try {
+      const targetId = igCfg.ig_user_id || 'me';
+      const recipient = commentId ? { comment_id: commentId } : { id: senderId };
+      const apiRes = await fetch(`https://graph.instagram.com/v21.0/${targetId}/messages`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${igCfg.access_token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ recipient, message: { text: fullDmText } }),
+      });
+      if (apiRes.ok) deliveryMode = 'sent_live_api';
+    } catch {
+      // Keep logged as live_api_ready if Graph API call fails
+    }
+  }
 
   db.prepare('UPDATE automations SET triggered_count = triggered_count + 1 WHERE id = ?').run(matched.id);
   const logRes = db.prepare(`
     INSERT INTO dm_logs (user_id, automation_id, trigger_type, ig_handle, comment_text, public_reply_sent, dm_sent, cta_url, delivery_mode, status)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'sent')
-  `).run(userId, matched.id, triggerType, cleanHandle, commentText, publicReply, dmText, matched.cta_url || '', deliveryMode);
+  `).run(userId, matched.id, triggerType, cleanHandle, commentText, publicReply, fullDmText, matched.cta_url || '', deliveryMode);
 
   if (matched.collect_email) {
     // Lead tracking placeholder when DM email capture triggers
@@ -188,7 +207,7 @@ function matchAndRunAutoDM(userId, { triggerType, igHandle, commentText }) {
     rule: matched.name,
     ig_handle: cleanHandle,
     comment_text: commentText,
-    dm_sent: dmText,
+    dm_sent: fullDmText,
   });
 
   return {
@@ -197,7 +216,7 @@ function matchAndRunAutoDM(userId, { triggerType, igHandle, commentText }) {
     follow_check: Boolean(matched.follow_check),
     collect_email: Boolean(matched.collect_email),
     public_reply: publicReply,
-    dm_sent: dmText,
+    dm_sent: fullDmText,
     cta_label: matched.cta_label,
     cta_url: matched.cta_url,
     followup_message: matched.followup_message ? matched.followup_message.replace(/\{\{username\}\}/gi, cleanHandle) : '',
@@ -217,7 +236,7 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.get('/api/plans', (_req, res) => {
-  res.json({ plans: Object.values(PLANS), referral_commission_pct: 20 });
+  res.json({ plans: Object.values(PLANS), referral_commission_pct: 5 });
 });
 
 // ---------- Auth ----------
@@ -257,7 +276,7 @@ app.post('/api/auth/register', (req, res) => {
   const userId = Number(info.lastInsertRowid);
   // Seed default integrations row for new creator
   const defaultApps = [
-    ['instagram', 'Instagram Graph API (AutoDM)'],
+    ['instagram', 'Instagram'],
     ['telegram', 'Telegram Community Bot'],
     ['discord', 'Discord Role Sync'],
     ['google_calendar', 'Google Calendar & Meet (1:1)'],
@@ -286,6 +305,64 @@ app.post('/api/auth/login', (req, res) => {
   const token = crypto.randomBytes(32).toString('hex');
   db.prepare('INSERT INTO sessions (token, user_id) VALUES (?, ?)').run(token, user.id);
   res.json({ token, user: sanitizeUser(user) });
+});
+
+app.post('/api/auth/forgot-password', async (req, res) => {
+  const cleanEmail = String(req.body?.email || '').trim().toLowerCase();
+  const user = db.prepare('SELECT id, email, phone, kyc_completed FROM users WHERE email = ?').get(cleanEmail);
+  if (!user) return res.status(404).json({ error: 'No OrbitLink account found with that email.' });
+
+  const resendKey = process.env.RESEND_API_KEY;
+  if (resendKey) {
+    const code = String(crypto.randomInt(100000, 999999));
+    const expires = Date.now() + 15 * 60 * 1000;
+    resetTokens.set(cleanEmail, { code, expires });
+    await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${resendKey}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        from: process.env.EMAIL_FROM || 'OrbitLink <onboarding@resend.dev>',
+        to: [cleanEmail],
+        subject: 'OrbitLink Password Reset Code',
+        text: `Your OrbitLink password reset code is: ${code} (valid for 15 minutes).`,
+      }),
+    }).catch(() => {});
+    return res.json({ ok: true, method: 'email_otp', message: 'A 6-digit reset code has been sent to your email.' });
+  }
+
+  if (user.kyc_completed && user.phone) {
+    return res.json({
+      ok: true,
+      method: 'kyc_phone',
+      message: 'Verify your KYC-registered phone number to set a new password.',
+    });
+  }
+
+  return res.status(400).json({
+    error: 'Email reset requires RESEND_API_KEY in Render Environment (or KYC-verified phone number).',
+  });
+});
+
+app.post('/api/auth/reset-password', (req, res) => {
+  const { email, phone, code, new_password } = req.body || {};
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  if (!cleanEmail || !new_password || String(new_password).length < 6) {
+    return res.status(400).json({ error: 'Email and new password (min 6 chars) are required.' });
+  }
+  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+  if (!user) return res.status(404).json({ error: 'Account not found.' });
+
+  const saved = resetTokens.get(cleanEmail);
+  const otpValid = saved && saved.expires > Date.now() && String(code || '').trim() === saved.code;
+  const normPhone = (p) => String(p || '').replace(/\D/g, '').slice(-10);
+  const phoneValid = user.kyc_completed && user.phone && normPhone(phone) && normPhone(phone) === normPhone(user.phone);
+
+  if (!otpValid && !phoneValid) {
+    return res.status(400).json({ error: 'Invalid reset verification code or KYC phone number.' });
+  }
+  if (otpValid) resetTokens.delete(cleanEmail);
+  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(new_password), user.id);
+  res.json({ ok: true, message: 'Password updated! You can now sign in.' });
 });
 
 app.post('/api/auth/demo-login', (req, res) => {
@@ -463,18 +540,18 @@ app.post('/api/automations', requireAuth, requireKyc, (req, res) => {
     });
   }
   const {
-    name, trigger_type, post_label, keywords, match_any,
+    ig_account, name, trigger_type, post_label, keywords, match_any,
     public_reply, dm_message, cta_label, cta_url, follow_check, collect_email, followup_message,
   } = req.body || {};
 
   if (!name || !dm_message) return res.status(400).json({ error: 'Rule name and DM message are required.' });
   const info = db.prepare(`
     INSERT INTO automations (
-      user_id, name, trigger_type, post_label, keywords, match_any,
+      user_id, ig_account, name, trigger_type, post_label, keywords, match_any,
       public_reply, dm_message, cta_label, cta_url, follow_check, collect_email, followup_message
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
-    req.user.id, name.trim(), trigger_type || 'comment', (post_label || 'All Posts & Reels').trim(),
+    req.user.id, (ig_account || '').trim(), name.trim(), trigger_type || 'comment', (post_label || 'All Posts & Reels').trim(),
     (keywords || '').trim(), match_any ? 1 : 0, (public_reply || '').trim(), dm_message.trim(),
     (cta_label || '').trim(), (cta_url || '').trim(), follow_check ? 1 : 0, collect_email ? 1 : 0, (followup_message || '').trim()
   );
@@ -492,10 +569,10 @@ app.delete('/api/automations/:id', requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-app.post('/api/automations/simulate', requireAuth, (req, res) => {
+app.post('/api/automations/simulate', requireAuth, async (req, res) => {
   const { trigger_type, ig_handle, comment_text } = req.body || {};
   if (!ig_handle || !comment_text) return res.status(400).json({ error: 'Instagram handle and comment/message text are required.' });
-  const result = matchAndRunAutoDM(req.user.id, {
+  const result = await matchAndRunAutoDM(req.user.id, {
     triggerType: trigger_type || 'comment',
     igHandle: ig_handle.trim(),
     commentText: comment_text.trim(),
@@ -503,7 +580,7 @@ app.post('/api/automations/simulate', requireAuth, (req, res) => {
   res.json(result);
 });
 
-// ---------- Official Meta Instagram Webhook (Free Verification + Real Event Handling) ----------
+// ---------- Official Meta Instagram Webhook (Comment + Story Reply + DM Triggers) ----------
 app.get('/api/webhooks/instagram', (req, res) => {
   const mode = req.query['hub.mode'];
   const token = req.query['hub.verify_token'];
@@ -515,8 +592,7 @@ app.get('/api/webhooks/instagram', (req, res) => {
   return res.sendStatus(403);
 });
 
-app.post('/api/webhooks/instagram', (req, res) => {
-  // Optional X-Hub-Signature-256 check when META_APP_SECRET is set
+app.post('/api/webhooks/instagram', async (req, res) => {
   const secret = process.env.META_APP_SECRET;
   if (secret && req.rawBody) {
     const sig = req.headers['x-hub-signature-256'];
@@ -525,41 +601,153 @@ app.post('/api/webhooks/instagram', (req, res) => {
   }
 
   const entries = Array.isArray(req.body?.entry) ? req.body.entry : [];
+  const intRows = db.prepare("SELECT user_id, config_json FROM integrations WHERE provider = 'instagram' AND connected = 1").all();
   let processed = 0;
+
   for (const entry of entries) {
-    const changes = Array.isArray(entry.changes) ? entry.changes : [];
-    for (const change of changes) {
+    const igUserId = String(entry.id || '');
+    const owner = intRows.find((r) => safeJsonParse(r.config_json, {}).ig_user_id === igUserId) || intRows[0];
+    if (!owner) continue;
+
+    for (const change of Array.isArray(entry.changes) ? entry.changes : []) {
       if (change.field === 'comments' && change.value?.text) {
-        const igUserId = String(entry.id || '');
-        const intRows = db.prepare("SELECT user_id, config_json FROM integrations WHERE provider = 'instagram' AND connected = 1").all();
-        const owner = intRows.find((r) => safeJsonParse(r.config_json, {}).ig_user_id === igUserId) || intRows[0];
-        if (owner) {
-          matchAndRunAutoDM(owner.user_id, {
-            triggerType: 'comment',
-            igHandle: change.value?.from?.username || 'instagram_user',
-            commentText: change.value.text,
-          });
-          processed += 1;
-        }
+        await matchAndRunAutoDM(owner.user_id, {
+          triggerType: 'comment',
+          igHandle: change.value?.from?.username || 'instagram_user',
+          commentText: change.value.text,
+          commentId: change.value?.id,
+        });
+        processed += 1;
+      }
+    }
+
+    for (const msgEvent of Array.isArray(entry.messaging) ? entry.messaging : []) {
+      if (msgEvent.message?.text && !msgEvent.message?.is_echo) {
+        const isStoryReply = Boolean(msgEvent.message?.reply_to?.story);
+        await matchAndRunAutoDM(owner.user_id, {
+          triggerType: isStoryReply ? 'story_reply' : 'dm',
+          igHandle: msgEvent.sender?.id || 'instagram_user',
+          commentText: msgEvent.message.text,
+          senderId: msgEvent.sender?.id,
+        });
+        processed += 1;
       }
     }
   }
   res.status(200).json({ received: true, processed });
 });
 
+// ---------- Direct Instagram Login OAuth (No Facebook Page Required) ----------
+const igOauthStates = new Map();
+
+app.get('/api/integrations/instagram/auth-url', requireAuth, (req, res) => {
+  const clientId = process.env.INSTAGRAM_APP_ID;
+  const clientSecret = process.env.INSTAGRAM_APP_SECRET;
+  const base = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+  const redirectUri = `${base}/api/integrations/instagram/callback`;
+  if (!clientId || !clientSecret) {
+    return res.json({
+      configured: false,
+      redirect_uri: redirectUri,
+      error: 'INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET are not set in Render Environment yet.',
+    });
+  }
+  const state = crypto.randomBytes(16).toString('hex');
+  igOauthStates.set(state, { userId: req.user.id, redirectUri, created: Date.now() });
+  const authUrl = `https://www.instagram.com/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent('instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_messages')}&state=${state}`;
+  res.json({ configured: true, url: authUrl, redirect_uri: redirectUri });
+});
+
+app.get('/api/integrations/instagram/callback', async (req, res) => {
+  const { code, state } = req.query;
+  const saved = igOauthStates.get(String(state || ''));
+  if (!code || !saved) return res.status(400).send('Invalid or expired Instagram login state.');
+  igOauthStates.delete(String(state));
+
+  try {
+    const form = new URLSearchParams({
+      client_id: process.env.INSTAGRAM_APP_ID || '',
+      client_secret: process.env.INSTAGRAM_APP_SECRET || '',
+      grant_type: 'authorization_code',
+      redirect_uri: saved.redirectUri,
+      code: String(code),
+    });
+    const tokenRes = await fetch('https://api.instagram.com/oauth/access_token', { method: 'POST', body: form });
+    const tokenData = await tokenRes.json();
+    if (!tokenRes.ok || !tokenData.access_token) {
+      return res.status(400).send('Instagram token exchange failed: ' + (tokenData.error_message || JSON.stringify(tokenData)));
+    }
+
+    let finalToken = tokenData.access_token;
+    try {
+      const longRes = await fetch(`https://graph.instagram.com/access_token?grant_type=ig_exchange_token&client_secret=${encodeURIComponent(process.env.INSTAGRAM_APP_SECRET || '')}&access_token=${encodeURIComponent(finalToken)}`);
+      const longData = await longRes.json();
+      if (longData.access_token) finalToken = longData.access_token;
+    } catch {
+      // Keep short-lived token if exchange fails
+    }
+
+    let igHandle = '@instagram_connected';
+    let igUserId = String(tokenData.user_id || '');
+    try {
+      const meRes = await fetch(`https://graph.instagram.com/me?fields=user_id,username&access_token=${encodeURIComponent(finalToken)}`);
+      const meData = await meRes.json();
+      if (meData.username) igHandle = `@${meData.username}`;
+      if (meData.user_id) igUserId = String(meData.user_id);
+    } catch {
+      // Fallback to user_id
+    }
+
+    const cfg = JSON.stringify({ handle: igHandle, ig_user_id: igUserId, access_token: finalToken, mode: 'Instagram Login OAuth' });
+    const existing = db.prepare("SELECT id FROM integrations WHERE user_id = ? AND provider = 'instagram'").get(saved.userId);
+    if (existing) {
+      db.prepare("UPDATE integrations SET connected = 1, config_json = ?, updated_at = datetime('now') WHERE id = ?").run(cfg, existing.id);
+    } else {
+      db.prepare("INSERT INTO integrations (user_id, provider, label, connected, config_json) VALUES (?, 'instagram', 'Instagram', 1, ?)").run(saved.userId, cfg);
+    }
+    db.prepare(`
+      INSERT INTO ig_accounts (user_id, handle, ig_user_id, access_token, mode) VALUES (?, ?, ?, ?, 'oauth')
+      ON CONFLICT(user_id, handle) DO UPDATE SET ig_user_id = excluded.ig_user_id, access_token = excluded.access_token, mode = 'oauth'
+    `).run(saved.userId, igHandle, igUserId, finalToken);
+    res.redirect('/?ig_connected=1');
+  } catch (err) {
+    res.status(500).send('Instagram OAuth error: ' + err.message);
+  }
+});
+
 // ---------- Connected External Apps Hub (No Ad Management) ----------
 app.get('/api/integrations', requireAuth, (req, res) => {
+  db.prepare("UPDATE integrations SET label = 'Instagram' WHERE user_id = ? AND provider = 'instagram' AND label != 'Instagram'").run(req.user.id);
   const rows = db.prepare('SELECT * FROM integrations WHERE user_id = ? ORDER BY id ASC').all(req.user.id);
   res.json({
     integrations: rows.map((r) => ({ ...r, config: safeJsonParse(r.config_json, {}) })),
   });
 });
 
+function validateIntegrationConfig(provider, cfg) {
+  const val = String(cfg?.handle || cfg?.channel || cfg?.webhook_url || cfg?.calendar_email || '').trim();
+  if (provider === 'instagram') {
+    if (!cfg?.access_token && val.length < 2) return 'Enter your Instagram @username or use Connect Instagram first.';
+  } else if (provider === 'telegram') {
+    if (val.length < 3) return 'Enter a valid Telegram @channel, t.me link, or Bot Token before connecting.';
+  } else if (provider === 'discord') {
+    if (val.length < 4) return 'Enter a valid Discord Server ID or invite link before connecting.';
+  } else if (provider === 'google_calendar' || provider === 'zoom') {
+    if (!val.includes('@') || !val.includes('.')) return 'Enter a valid account email address before connecting.';
+  } else if (provider === 'webhook') {
+    if (!/^https?:\/\/.+/i.test(val)) return 'Enter a valid webhook URL starting with http:// or https://.';
+  }
+  return '';
+}
+
 app.post('/api/integrations', requireAuth, requireKyc, (req, res) => {
   const { provider, label, connected, config } = req.body || {};
   if (!provider) return res.status(400).json({ error: 'Provider is required.' });
-  const planCfg = PLANS[req.user.plan] || PLANS.starter;
+  const cfg = config || {};
   if (connected) {
+    const validationErr = validateIntegrationConfig(provider, cfg);
+    if (validationErr) return res.status(400).json({ error: validationErr });
+    const planCfg = PLANS[req.user.plan] || PLANS.starter;
     const connectedCount = db.prepare('SELECT COUNT(*) as c FROM integrations WHERE user_id = ? AND connected = 1 AND provider != ?').get(req.user.id, provider)?.c || 0;
     if (connectedCount >= planCfg.maxConnectedApps) {
       return res.status(403).json({
@@ -570,11 +758,12 @@ app.post('/api/integrations', requireAuth, requireKyc, (req, res) => {
   const existing = db.prepare('SELECT id FROM integrations WHERE user_id = ? AND provider = ?').get(req.user.id, provider);
   if (existing) {
     db.prepare("UPDATE integrations SET connected = ?, config_json = ?, updated_at = datetime('now') WHERE id = ?")
-      .run(connected ? 1 : 0, JSON.stringify(config || {}), existing.id);
+      .run(connected ? 1 : 0, JSON.stringify(cfg), existing.id);
   } else {
     db.prepare('INSERT INTO integrations (user_id, provider, label, connected, config_json) VALUES (?, ?, ?, ?, ?)')
-      .run(req.user.id, provider, label || provider, connected ? 1 : 0, JSON.stringify(config || {}));
+      .run(req.user.id, provider, provider === 'instagram' ? 'Instagram' : (label || provider), connected ? 1 : 0, JSON.stringify(cfg));
   }
+  db.prepare("UPDATE integrations SET label = 'Instagram' WHERE user_id = ? AND provider = 'instagram' AND label != 'Instagram'").run(req.user.id);
   const rows = db.prepare('SELECT * FROM integrations WHERE user_id = ? ORDER BY id ASC').all(req.user.id);
   res.json({ integrations: rows.map((r) => ({ ...r, config: safeJsonParse(r.config_json, {}) })) });
 });
@@ -633,6 +822,62 @@ app.get('/api/dashboard', requireAuth, (req, res) => {
   });
 });
 
+app.get('/api/instagram-accounts', requireAuth, (req, res) => {
+  const accounts = db.prepare('SELECT id, handle, ig_user_id, mode, created_at FROM ig_accounts WHERE user_id = ? ORDER BY id DESC').all(req.user.id);
+  res.json({ accounts });
+});
+
+app.post('/api/instagram-accounts', requireAuth, requireKyc, (req, res) => {
+  let handle = String(req.body?.handle || '').trim();
+  if (handle.length < 2) return res.status(400).json({ error: 'Enter a valid Instagram @username, email, or phone identifier.' });
+  if (!handle.startsWith('@') && !handle.includes('@')) handle = `@${handle}`;
+  db.prepare(`
+    INSERT INTO ig_accounts (user_id, handle, mode) VALUES (?, ?, 'handle')
+    ON CONFLICT(user_id, handle) DO NOTHING
+  `).run(req.user.id, handle);
+  const accounts = db.prepare('SELECT id, handle, ig_user_id, mode, created_at FROM ig_accounts WHERE user_id = ? ORDER BY id DESC').all(req.user.id);
+  res.json({ accounts });
+});
+
+app.delete('/api/instagram-accounts/:id', requireAuth, (req, res) => {
+  db.prepare('DELETE FROM ig_accounts WHERE id = ? AND user_id = ?').run(Number(req.params.id), req.user.id);
+  res.json({ ok: true });
+});
+
+app.get('/api/instagram-accounts/:id/media', requireAuth, async (req, res) => {
+  const acc = db.prepare('SELECT * FROM ig_accounts WHERE id = ? AND user_id = ?').get(Number(req.params.id), req.user.id);
+  if (!acc) return res.status(404).json({ error: 'Instagram account not found.' });
+
+  if (acc.access_token) {
+    try {
+      const mRes = await fetch(`https://graph.instagram.com/me/media?fields=id,caption,media_type,permalink&limit=15&access_token=${encodeURIComponent(acc.access_token)}`);
+      const mData = await mRes.json();
+      if (Array.isArray(mData.data)) {
+        const items = mData.data.map((m) => ({
+          id: m.id,
+          kind: m.media_type === 'VIDEO' ? 'reel' : 'post',
+          label: `${m.media_type}: ${(m.caption || m.id).slice(0, 50)}`,
+        }));
+        return res.json({ source: 'live', items });
+      }
+    } catch {
+      // Fallback to demo items if Graph API fetch fails
+    }
+  }
+
+  return res.json({
+    source: 'sample',
+    items: [
+      { id: 'all', kind: 'all', label: `All Posts & Reels (${acc.handle})` },
+      { id: 'reel_1', kind: 'reel', label: `Reel: Top Viral Growth Tip (${acc.handle})` },
+      { id: 'reel_2', kind: 'reel', label: `Reel: E-Book Launch Breakdown (${acc.handle})` },
+      { id: 'post_1', kind: 'post', label: `Post / Photo: Creator Checklist Carousel (${acc.handle})` },
+      { id: 'story_1', kind: 'story_reply', label: `Active Story: Reply "GUIDE" (${acc.handle})` },
+      { id: 'live_1', kind: 'live', label: `IG Live Session Comments (${acc.handle})` },
+    ],
+  });
+});
+
 app.get('/api/referrals', requireAuth, (req, res) => {
   const referredUsers = db.prepare(`
     SELECT id, full_name, email, username, plan, plan_price, created_at
@@ -649,7 +894,7 @@ app.get('/api/referrals', requireAuth, (req, res) => {
   const totalEarned = commissions.reduce((sum, c) => sum + Number(c.commission_amount || 0), 0);
   res.json({
     referral_code: req.user.referral_code,
-    commission_pct: 20,
+    commission_pct: 5,
     referred_users: referredUsers,
     commissions,
     total_earned: totalEarned,
@@ -703,6 +948,8 @@ function verifyRazorpayPaymentSignature(orderId, paymentId, signature, mode, amo
   }
   return mode === 'sandbox';
 }
+
+const resetTokens = new Map();
 
 app.post('/api/plans/create-order', requireAuth, async (req, res) => {
   const planId = req.body?.plan_id;
@@ -770,8 +1017,25 @@ app.get('/api/admin/overview', requireAuth, (req, res) => {
   const totalSales = db.prepare("SELECT COALESCE(SUM(gross_amount),0) as gross, COALESCE(SUM(platform_fee),0) as fees, COALESCE(SUM(creator_net),0) as creator_due, COUNT(*) as orders FROM orders WHERE status = 'paid'").get();
   const planRevenue = db.prepare("SELECT COALESCE(SUM(plan_price),0) as total FROM users WHERE role = 'creator'").get();
   const referralPayouts = db.prepare('SELECT COALESCE(SUM(commission_amount),0) as total FROM referral_commissions').get();
-  const creators = db.prepare("SELECT id, full_name, email, username, instagram_handle, plan, plan_price, kyc_completed, upi_id, pan_number, created_at FROM users WHERE role = 'creator' ORDER BY id DESC").all();
+  const creators = db.prepare(`
+    SELECT u.id, u.full_name, u.email, u.username, u.instagram_handle, u.plan, u.plan_price,
+           u.kyc_completed, u.upi_id, u.bank_account, u.bank_ifsc, u.pan_number, u.created_at,
+           COALESCE((SELECT SUM(creator_net) FROM orders WHERE creator_id = u.id AND status = 'paid' AND payout_status = 'pending'), 0) as pending_payout,
+           COALESCE((SELECT SUM(creator_net) FROM orders WHERE creator_id = u.id AND status = 'paid' AND payout_status = 'paid'), 0) as paid_payout
+    FROM users u WHERE u.role = 'creator' ORDER BY u.id DESC
+  `).all();
 
+  const totalLeads = db.prepare('SELECT COUNT(*) as c FROM leads').get()?.c || 0;
+  const recentOrders = db.prepare(`
+    SELECT o.id, o.buyer_name, o.buyer_email, o.gross_amount, o.platform_fee, o.creator_net,
+           o.payout_status, o.payment_mode, o.created_at,
+           p.title as product_title, u.full_name as creator_name, u.username as creator_username
+    FROM orders o
+    JOIN products p ON o.product_id = p.id
+    JOIN users u ON o.creator_id = u.id
+    WHERE o.status = 'paid'
+    ORDER BY o.id DESC LIMIT 30
+  `).all();
   res.json({
     treasury: {
       total_razorpay_collected: Number(totalSales.gross) + Number(planRevenue.total),
@@ -779,11 +1043,21 @@ app.get('/api/admin/overview', requireAuth, (req, res) => {
       platform_fees_earned: totalSales.fees,
       subscription_revenue: planRevenue.total,
       creator_payouts_due: totalSales.creator_due,
-      referral_commissions_20pct: referralPayouts.total,
+      referral_commissions_5pct: referralPayouts.total,
       total_orders: totalSales.orders,
+      total_leads: totalLeads,
+      total_creators: creators.length,
     },
     creators,
+    recent_orders: recentOrders,
   });
+});
+
+app.post('/api/admin/mark-payout/:creatorId', requireAuth, (req, res) => {
+  if (req.user.role !== 'admin') return res.status(403).json({ error: 'Admin access only.' });
+  const cid = Number(req.params.creatorId);
+  db.prepare("UPDATE orders SET payout_status = 'paid' WHERE creator_id = ? AND status = 'paid' AND payout_status = 'pending'").run(cid);
+  res.json({ ok: true });
 });
 
 // ---------- Public Storefront, Standalone Payment Pages & Centralized Razorpay Checkout ----------

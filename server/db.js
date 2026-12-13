@@ -114,6 +114,7 @@ db.exec(`
     razorpay_payment_id TEXT NOT NULL DEFAULT '',
     payment_mode TEXT NOT NULL DEFAULT 'sandbox',
     status TEXT NOT NULL DEFAULT 'paid',
+    payout_status TEXT NOT NULL DEFAULT 'pending',
     booking_slot TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
@@ -126,7 +127,7 @@ db.exec(`
     referred_user_id INTEGER NOT NULL,
     plan_selected TEXT NOT NULL,
     plan_amount INTEGER NOT NULL,
-    commission_pct INTEGER NOT NULL DEFAULT 20,
+    commission_pct INTEGER NOT NULL DEFAULT 5,
     commission_amount INTEGER NOT NULL,
     status TEXT NOT NULL DEFAULT 'credited',
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -137,6 +138,7 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS automations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL,
+    ig_account TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     trigger_type TEXT NOT NULL DEFAULT 'comment',
     post_label TEXT NOT NULL DEFAULT 'All Posts & Reels',
@@ -216,10 +218,32 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (creator_id) REFERENCES users(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS ig_accounts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL,
+    handle TEXT NOT NULL,
+    ig_user_id TEXT NOT NULL DEFAULT '',
+    access_token TEXT NOT NULL DEFAULT '',
+    mode TEXT NOT NULL DEFAULT 'handle',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    UNIQUE(user_id, handle),
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+  );
 `);
 
 try {
+  db.exec("ALTER TABLE orders ADD COLUMN payout_status TEXT NOT NULL DEFAULT 'pending'");
+} catch {
+  // Column already exists
+}
+try {
   db.exec('ALTER TABLE users ADD COLUMN plan_selected INTEGER NOT NULL DEFAULT 1');
+} catch {
+  // Column already exists
+}
+try {
+  db.exec("ALTER TABLE automations ADD COLUMN ig_account TEXT NOT NULL DEFAULT ''");
 } catch {
   // Column already exists
 }
@@ -260,7 +284,7 @@ function ensureOwnerAccountSeeded() {
   `).run('deveshhh013@gmail.com', ownerPass);
   const ownerId = Number(res.lastInsertRowid);
   const apps = [
-    ['instagram', 'Instagram Graph API (AutoDM)'],
+    ['instagram', 'Instagram'],
     ['telegram', 'Telegram Community Bot'],
     ['discord', 'Discord Role Sync'],
     ['google_calendar', 'Google Calendar & Meet (1:1)'],
@@ -269,6 +293,7 @@ function ensureOwnerAccountSeeded() {
   ];
   const insInt = db.prepare('INSERT OR IGNORE INTO integrations (user_id, provider, label, connected, config_json) VALUES (?, ?, ?, 0, ?)');
   for (const [provider, label] of apps) insInt.run(ownerId, provider, label, '{}');
+  db.prepare("INSERT OR IGNORE INTO ig_accounts (user_id, handle, mode) VALUES (?, '@devesh', 'owner')").run(ownerId);
 }
 
 function seedDatabase() {
@@ -329,8 +354,9 @@ function seedDatabase() {
 
   db.prepare(`
     INSERT INTO referral_commissions (referrer_id, referred_user_id, plan_selected, plan_amount, commission_pct, commission_amount, status)
-    VALUES (?, ?, 'creator', 249, 20, 50, 'credited')
+    VALUES (?, ?, 'creator', 249, 5, 12, 'credited')
   `).run(aaravId, Number(refUser.lastInsertRowid));
+  db.prepare("INSERT OR IGNORE INTO ig_accounts (user_id, handle, ig_user_id, mode) VALUES (?, '@aaravcreates', '1784140000001', 'demo')").run(aaravId);
 
   // Bio links
   const insertLink = db.prepare('INSERT INTO bio_links (user_id, title, subtitle, url, icon, clicks, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)');

@@ -11,11 +11,13 @@ export default function App() {
   const [path, setPath] = useState(() => window.location.pathname);
   const [user, setUser] = useState(null);
   const [booting, setBooting] = useState(Boolean(getToken()));
-  const [authModal, setAuthModal] = useState(null); // 'login' | 'register' | null
+  const [authModal, setAuthModal] = useState(null); // 'login' | 'register' | 'forgot' | null
   const [authForm, setAuthForm] = useState(() => {
     const ref = new URLSearchParams(window.location.search).get('ref') || '';
-    return { full_name: '', email: '', password: '', referral_code: ref };
+    return { full_name: '', email: '', password: '', referral_code: ref, phone: '', code: '', new_password: '' };
   });
+  const [resetStage, setResetStage] = useState(''); // '' | 'email_otp' | 'kyc_phone'
+  const [resetMsg, setResetMsg] = useState('');
   const [authErr, setAuthErr] = useState('');
   const [deferredPrompt, setDeferredPrompt] = useState(null);
 
@@ -50,7 +52,24 @@ export default function App() {
   async function submitAuth(e) {
     e.preventDefault();
     setAuthErr('');
+    setResetMsg('');
     try {
+      if (authModal === 'forgot') {
+        if (!resetStage) {
+          const res = await api('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email: authForm.email }) });
+          setResetStage(res.method);
+          setResetMsg(res.message);
+        } else {
+          const res = await api('/api/auth/reset-password', {
+            method: 'POST',
+            body: JSON.stringify({ email: authForm.email, phone: authForm.phone, code: authForm.code, new_password: authForm.new_password }),
+          });
+          setResetStage('');
+          setAuthModal('login');
+          setResetMsg(res.message);
+        }
+        return;
+      }
       const endpoint = authModal === 'register' ? '/api/auth/register' : '/api/auth/login';
       const res = await api(endpoint, { method: 'POST', body: JSON.stringify(authForm) });
       setToken(res.token);
@@ -171,7 +190,7 @@ export default function App() {
               in One Place
             </h1>
             <p className="text-slate-300 text-sm sm:text-base max-w-xl mx-auto lg:mx-0">
-              Sign up with your name & email, pick a plan via Razorpay (starting ₹0), sell digital products, courses, webinars, 1:1 bookings & Telegram clubs, and earn 20% referring other creators.
+              Sign up with your name & email, pick a plan via Razorpay (starting ₹0), sell digital products, courses, webinars, 1:1 bookings & Telegram clubs, and earn 5% referring other creators.
             </p>
             <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-1">
               <button
@@ -251,12 +270,12 @@ export default function App() {
         </div>
       </section>
 
-      {/* Pricing & 20% Referral */}
+      {/* Pricing & 5% Referral */}
       <section className="bg-white border-t border-slate-200 py-14 px-4">
         <div className="max-w-5xl mx-auto space-y-8">
           <div className="text-center space-y-2">
             <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase text-indigo-600">
-              <Gift className="w-4 h-4" /> 20% Partner Referral Commission on Every Plan
+              <Gift className="w-4 h-4" /> 5% Partner Referral Commission on Every Plan
             </div>
             <h2 className="text-2xl sm:text-3xl font-extrabold">Transparent Creator Plans</h2>
             <p className="text-xs text-slate-500">4% platform commission on transactions • Sign up → Choose Plan & Pay via Razorpay → Launch</p>
@@ -275,7 +294,7 @@ export default function App() {
                 price: '₹99',
                 sub: '1st month, then ₹249/mo',
                 highlight: true,
-                items: ['Unlimited Reels AutoDM', 'E-Books, Courses & Webinars', '1:1 Bookings & Paid Communities', 'Standalone Payment Pages + 20% Referrals'],
+                items: ['Unlimited Reels AutoDM', 'E-Books, Courses & Webinars', '1:1 Bookings & Paid Communities', 'Standalone Payment Pages + 5% Referrals'],
               },
               {
                 name: 'Premium Pro',
@@ -326,10 +345,11 @@ export default function App() {
           <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-extrabold text-slate-900">
-                {authModal === 'register' ? 'Step 1: Create OrbitLink Account' : 'Sign In to OrbitLink'}
+                {authModal === 'register' ? 'Step 1: Create OrbitLink Account' : authModal === 'forgot' ? 'Reset OrbitLink Password' : 'Sign In to OrbitLink'}
               </h3>
-              <button onClick={() => setAuthModal(null)} className="text-xs text-slate-500 cursor-pointer">Close</button>
+              <button onClick={() => { setAuthModal(null); setResetStage(''); setAuthErr(''); }} className="text-xs text-slate-500 cursor-pointer">Close</button>
             </div>
+            {resetMsg && <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">{resetMsg}</div>}
             <form onSubmit={submitAuth} className="space-y-3">
               {authModal === 'register' && (
                 <input
@@ -348,17 +368,47 @@ export default function App() {
                 onChange={(e) => setAuthForm({ ...authForm, email: e.target.value })}
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
               />
-              <input
-                required
-                type="password"
-                placeholder="Password (min 6 chars)"
-                value={authForm.password}
-                onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
-                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
-              />
+              {authModal !== 'forgot' && (
+                <input
+                  required
+                  type="password"
+                  placeholder="Password (min 6 chars)"
+                  value={authForm.password}
+                  onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              )}
+              {authModal === 'forgot' && resetStage === 'email_otp' && (
+                <input
+                  required
+                  placeholder="6-digit Email OTP Code"
+                  value={authForm.code}
+                  onChange={(e) => setAuthForm({ ...authForm, code: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              )}
+              {authModal === 'forgot' && resetStage === 'kyc_phone' && (
+                <input
+                  required
+                  placeholder="KYC Registered Phone Number"
+                  value={authForm.phone}
+                  onChange={(e) => setAuthForm({ ...authForm, phone: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              )}
+              {authModal === 'forgot' && resetStage && (
+                <input
+                  required
+                  type="password"
+                  placeholder="New Password (min 6 chars)"
+                  value={authForm.new_password}
+                  onChange={(e) => setAuthForm({ ...authForm, new_password: e.target.value })}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+              )}
               {authModal === 'register' && (
                 <input
-                  placeholder="Referral Code (optional — 20% partner reward)"
+                  placeholder="Referral Code (optional — 5% partner reward)"
                   value={authForm.referral_code}
                   onChange={(e) => setAuthForm({ ...authForm, referral_code: e.target.value })}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs uppercase"
@@ -366,16 +416,27 @@ export default function App() {
               )}
               {authErr && <div className="text-xs text-rose-600 font-medium">{authErr}</div>}
               <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold cursor-pointer">
-                {authModal === 'register' ? 'Continue to Plan & Razorpay Payment →' : 'Sign In'}
+                {authModal === 'register'
+                  ? 'Continue to Plan & Razorpay Payment →'
+                  : authModal === 'forgot'
+                    ? (resetStage ? 'Update Password' : 'Verify Account')
+                    : 'Sign In'}
               </button>
             </form>
-            <div className="pt-2 border-t flex items-center justify-between text-xs text-slate-600">
-              <button onClick={() => setAuthModal(authModal === 'register' ? 'login' : 'register')} className="text-indigo-600 font-semibold cursor-pointer">
+            <div className="pt-2 border-t flex items-center justify-between text-xs text-slate-600 gap-2 flex-wrap">
+              <button onClick={() => { setAuthModal(authModal === 'register' ? 'login' : 'register'); setResetStage(''); setAuthErr(''); }} className="text-indigo-600 font-semibold cursor-pointer">
                 {authModal === 'register' ? 'Already have an account? Sign In' : 'Need an account? Sign Up'}
               </button>
-              <button onClick={() => demoLogin('creator')} className="font-semibold underline cursor-pointer">
-                1-Click Demo
-              </button>
+              <div className="flex items-center gap-3">
+                {authModal === 'login' && (
+                  <button onClick={() => { setAuthModal('forgot'); setResetStage(''); setAuthErr(''); }} className="text-slate-600 hover:underline cursor-pointer">
+                    Forgot Password?
+                  </button>
+                )}
+                <button onClick={() => demoLogin('creator')} className="font-semibold underline cursor-pointer">
+                  1-Click Demo
+                </button>
+              </div>
             </div>
           </div>
         </div>

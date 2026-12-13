@@ -29,6 +29,11 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
   const [automations, setAutomations] = useState([]);
   const [dmLogs, setDmLogs] = useState([]);
   const [integrations, setIntegrations] = useState([]);
+  const [appDrafts, setAppDrafts] = useState({});
+  const [igAccounts, setIgAccounts] = useState([]);
+  const [igMedia, setIgMedia] = useState([]);
+  const [igModalOpen, setIgModalOpen] = useState(false);
+  const [igNewHandle, setIgNewHandle] = useState('');
   const [leadsData, setLeadsData] = useState({ leads: [], broadcasts: [] });
   const [communityMembers, setCommunityMembers] = useState([]);
   const [referrals, setReferrals] = useState({ referral_code: user.referral_code, commission_pct: 20, referred_users: [], commissions: [], total_earned: 0 });
@@ -72,7 +77,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
   const [uploadingFile, setUploadingFile] = useState(false);
 
   const [newAuto, setNewAuto] = useState({
-    name: '', trigger_type: 'comment', post_label: 'Reel #1', keywords: 'GUIDE, LINK',
+    ig_account: '', name: '', trigger_type: 'comment', post_label: 'All Posts & Reels', keywords: 'GUIDE, LINK',
     match_any: false, public_reply: 'Sent to your DM! 🚀',
     dm_message: 'Hey {{username}}! Here is the resource you requested:',
     cta_label: 'Open Link', cta_url: '', follow_check: true, collect_email: true,
@@ -84,7 +89,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
 
   async function refreshAll() {
     try {
-      const [d, l, p, a, i, ld, ref, pl, cm] = await Promise.all([
+      const [d, l, p, a, i, ld, ref, pl, cm, iga] = await Promise.all([
         api('/api/dashboard'),
         api('/api/links'),
         api('/api/products'),
@@ -94,6 +99,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
         api('/api/referrals'),
         api('/api/plans'),
         api('/api/community-members'),
+        api('/api/instagram-accounts'),
       ]);
       setDash(d);
       setLinks(l.links || []);
@@ -101,10 +107,21 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
       setAutomations(a.automations || []);
       setDmLogs(a.logs || []);
       setIntegrations(i.integrations || []);
+      const drafts = {};
+      for (const item of i.integrations || []) {
+        drafts[item.provider] = item.config?.handle || item.config?.channel || item.config?.webhook_url || item.config?.calendar_email || '';
+      }
+      setAppDrafts(drafts);
       setLeadsData(ld);
       setReferrals(ref);
       setPlans(pl.plans || []);
       setCommunityMembers(cm.members || []);
+      const accs = iga.accounts || [];
+      setIgAccounts(accs);
+      if (accs.length > 0) {
+        setNewAuto((prev) => (prev.ig_account ? prev : { ...prev, ig_account: accs[0].handle }));
+        loadMediaForAccount(accs[0].id);
+      }
       if (user.role === 'admin') {
         const adm = await api('/api/admin/overview');
         setAdminData(adm);
@@ -116,7 +133,55 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
 
   useEffect(() => {
     refreshAll();
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('ig_connected') === '1') {
+      setTab('apps');
+      notify('Instagram account connected via official Instagram Login!');
+      window.history.replaceState({}, '', window.location.pathname);
+    }
   }, [user.id]);
+
+  async function loadMediaForAccount(accId) {
+    if (!accId) return;
+    try {
+      const res = await api(`/api/instagram-accounts/${accId}/media`);
+      setIgMedia(res.items || []);
+      if (res.items?.[0]) {
+        setNewAuto((prev) => ({ ...prev, post_label: res.items[0].label }));
+      }
+    } catch {
+      setIgMedia([]);
+    }
+  }
+
+  async function addInstagramHandle(e) {
+    e.preventDefault();
+    setErrMsg('');
+    try {
+      const res = await api('/api/instagram-accounts', { method: 'POST', body: JSON.stringify({ handle: igNewHandle }) });
+      setIgAccounts(res.accounts || []);
+      setIgNewHandle('');
+      setIgModalOpen(false);
+      notify('Instagram account linked for AutoDM!');
+      refreshAll();
+    } catch (err) {
+      setErrMsg(err.message);
+    }
+  }
+
+  async function startInstagramOAuth() {
+    setErrMsg('');
+    try {
+      const res = await api('/api/integrations/instagram/auth-url');
+      if (res.configured && res.url) {
+        window.location.href = res.url;
+        return;
+      }
+      notify(`Instagram OAuth Callback Ready: ${res.redirect_uri} — Add INSTAGRAM_APP_ID & INSTAGRAM_APP_SECRET in Render Environment for live 1-click Instagram.com login.`);
+    } catch (err) {
+      setErrMsg(err.message);
+    }
+  }
 
   function notify(msg) {
     setErrMsg('');
@@ -329,7 +394,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                     </div>
                     <p className="text-xs text-slate-300 leading-relaxed">{pl.description}</p>
                     <div className="text-[11px] text-emerald-300 flex items-center gap-1.5 pt-1">
-                      <Check className="w-3.5 h-3.5" /> 4% platform fee • 20% partner referral rewards
+                      <Check className="w-3.5 h-3.5" /> 4% platform fee • 5% partner referral rewards
                     </div>
                   </div>
                   <button
@@ -365,7 +430,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
     { id: 'autodm', label: 'Instagram AutoDM', icon: Instagram },
     { id: 'apps', label: 'Connected Apps', icon: Plug },
     { id: 'leads', label: 'Leads, Emails & VIP', icon: Mail },
-    { id: 'referrals', label: 'Refer 20% & Plans', icon: Gift },
+    { id: 'referrals', label: 'Refer 5% & Plans', icon: Gift },
     { id: 'kyc', label: user.kyc_completed ? 'KYC & Appearance' : 'Complete KYC *', icon: ShieldCheck },
   ];
   if (user.role === 'admin') {
@@ -469,7 +534,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                 ['Gross Sales', `₹${dash.stats.gross_revenue || 0}`, 'Collected via Razorpay'],
                 ['Net Creator Balance', `₹${dash.stats.net_earnings || 0}`, `After 4% fee (₹${dash.stats.platform_fees || 0})`],
                 ['AutoDMs Triggered', dash.stats.dms_sent || 0, 'Comment, Story & Live'],
-                ['20% Referral Earned', `₹${dash.stats.referral_earned || 0}`, `${dash.stats.leads_captured || 0} leads • ${dash.stats.profile_views || 0} views`],
+                ['5% Referral Earned', `₹${dash.stats.referral_earned || 0}`, `${dash.stats.leads_captured || 0} leads • ${dash.stats.profile_views || 0} views`],
               ].map(([title, val, sub]) => (
                 <div key={title} className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
                   <div className="text-xs font-medium text-slate-500">{title}</div>
@@ -530,9 +595,20 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                 </div>
                 <textarea rows={2} placeholder="Description" value={newProd.description} onChange={(e) => setNewProd({ ...newProd, description: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
                 <div className="grid grid-cols-2 gap-2.5">
-                  <input type="number" min="0" placeholder="Price (₹)" value={newProd.price} onChange={(e) => setNewProd({ ...newProd, price: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                  <input type="number" min="0" placeholder="Original Price (₹)" value={newProd.compare_price} onChange={(e) => setNewProd({ ...newProd, compare_price: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Selling / Discounted Price (₹)</label>
+                    <input type="number" min="0" placeholder="e.g. 299" value={newProd.price} onChange={(e) => setNewProd({ ...newProd, price: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Original Price (₹ — Optional)</label>
+                    <input type="number" min="0" placeholder="0 if no discount" value={newProd.compare_price} onChange={(e) => setNewProd({ ...newProd, compare_price: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                  </div>
                 </div>
+                {Number(newProd.compare_price) > Number(newProd.price) && Number(newProd.compare_price) > 0 && (
+                  <div className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xl px-3 py-2">
+                    Public Page Discount Badge Preview: <span className="font-extrabold">{Math.round(((Number(newProd.compare_price) - Number(newProd.price)) / Number(newProd.compare_price)) * 100)}% OFF</span> (₹{newProd.compare_price} → ₹{newProd.price})
+                  </div>
+                )}
 
                 {(newProd.type === 'ebook' || newProd.type === 'digital' || newProd.type === 'lead_magnet') && (
                   <div className="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-300 space-y-2">
@@ -620,7 +696,13 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                       <div className="space-y-1">
                         <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">{p.type}</span>
                         <div className="font-bold text-sm">{p.title}</div>
-                        <div className="text-xs text-slate-500">₹{p.price} • {p.sales_count} sales</div>
+                        <div className="text-xs text-slate-500">
+                          ₹{p.price}
+                          {p.compare_price > p.price && (
+                            <> <span className="line-through">₹{p.compare_price}</span> <span className="text-emerald-600 font-bold">({Math.round(((p.compare_price - p.price) / p.compare_price) * 100)}% OFF)</span></>
+                          )}
+                          {' '}• {p.sales_count} sales
+                        </div>
                         <button onClick={() => navigate(`/p/${p.slug}`)} className="text-xs text-indigo-600 underline inline-flex items-center gap-1 cursor-pointer">
                           /p/{p.slug} <ExternalLink className="w-3 h-3" />
                         </button>
@@ -662,7 +744,12 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                     <div key={p.id} className="p-3 rounded-2xl bg-white text-slate-900 space-y-1">
                       <div className="flex justify-between items-start gap-2">
                         <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700">{p.type}</span>
-                        <span className="text-xs font-extrabold">{p.price === 0 ? 'FREE' : `₹${p.price}`}</span>
+                        <span className="text-xs font-extrabold">
+                          {p.price === 0 ? 'FREE' : `₹${p.price}`}
+                          {p.compare_price > p.price && (
+                            <span className="ml-1 text-[9px] text-emerald-600 font-bold">{Math.round(((p.compare_price - p.price) / p.compare_price) * 100)}% OFF</span>
+                          )}
+                        </span>
                       </div>
                       <div className="font-bold text-xs leading-snug">{p.title}</div>
                       <div className="w-full py-1.5 rounded-lg bg-indigo-600 text-white text-[10px] font-bold text-center">
@@ -683,11 +770,39 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
         {tab === 'autodm' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <form onSubmit={createAutomation} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="font-extrabold text-slate-900 flex items-center gap-2"><Instagram className="w-4 h-4 text-pink-600" /> AutoDM Funnel Builder</h2>
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                  {user.plan === 'starter' ? `${automations.length}/1 Free Reel Limit` : 'Unlimited Reels'}
-                </span>
+                <div className="flex items-center gap-2">
+                  <button type="button" onClick={startInstagramOAuth} className="px-2.5 py-1 rounded-full bg-gradient-to-r from-pink-600 to-orange-500 text-white text-[11px] font-bold cursor-pointer">
+                    Connect Instagram
+                  </button>
+                  <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
+                    {user.plan === 'starter' ? `${automations.length}/1 Free Reel Limit` : 'Unlimited Reels'}
+                  </span>
+                </div>
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-slate-600">1. Select Instagram Account</label>
+                <div className="flex gap-2">
+                  <select
+                    value={newAuto.ig_account}
+                    onChange={(e) => {
+                      const handle = e.target.value;
+                      setNewAuto({ ...newAuto, ig_account: handle });
+                      const found = igAccounts.find((a) => a.handle === handle);
+                      if (found) loadMediaForAccount(found.id);
+                    }}
+                    className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium"
+                  >
+                    <option value="">All Connected IG Accounts</option>
+                    {igAccounts.map((acc) => (
+                      <option key={acc.id} value={acc.handle}>{acc.handle} ({acc.mode})</option>
+                    ))}
+                  </select>
+                  <button type="button" onClick={() => setIgModalOpen(true)} className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold cursor-pointer">
+                    + Add IG
+                  </button>
+                </div>
               </div>
               <input required placeholder="Rule Name (e.g. Reel #1 E-Book DM)" value={newAuto.name} onChange={(e) => setNewAuto({ ...newAuto, name: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
               <div className="grid grid-cols-2 gap-2.5">
@@ -697,7 +812,15 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                   <option value="live">IG Live Comment</option>
                   <option value="dm">Incoming DM Keyword</option>
                 </select>
-                <input placeholder="Target Reel / Post" value={newAuto.post_label} onChange={(e) => setNewAuto({ ...newAuto, post_label: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                {igMedia.length > 0 ? (
+                  <select value={newAuto.post_label} onChange={(e) => setNewAuto({ ...newAuto, post_label: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                    {igMedia.map((m) => (
+                      <option key={m.id} value={m.label}>{m.label}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input placeholder="Target Reel / Post / Story" value={newAuto.post_label} onChange={(e) => setNewAuto({ ...newAuto, post_label: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                )}
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <button
@@ -720,6 +843,27 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
               )}
               <input placeholder="Public Comment Reply" value={newAuto.public_reply} onChange={(e) => setNewAuto({ ...newAuto, public_reply: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
               <textarea required rows={2} placeholder="DM Message (use {{username}})" value={newAuto.dm_message} onChange={(e) => setNewAuto({ ...newAuto, dm_message: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              <div className="space-y-1">
+                <label className="block text-[11px] font-semibold text-slate-600">Attach Your E-Book / Digital Product (Optional)</label>
+                <select
+                  defaultValue=""
+                  onChange={(e) => {
+                    const prod = products.find((p) => String(p.id) === e.target.value);
+                    if (!prod) return;
+                    setNewAuto((prev) => ({
+                      ...prev,
+                      cta_label: prod.price === 0 ? `Get Free: ${prod.title}` : `Get ${prod.title} (₹${prod.price})`,
+                      cta_url: `/p/${prod.slug}`,
+                    }));
+                  }}
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                >
+                  <option value="">-- Choose E-Book / Course / Link to Auto-Fill DM --</option>
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>{p.title} ({p.type} • {p.price === 0 ? 'FREE' : `₹${p.price}`})</option>
+                  ))}
+                </select>
+              </div>
               <div className="grid grid-cols-2 gap-2.5">
                 <input placeholder="DM Button Label" value={newAuto.cta_label} onChange={(e) => setNewAuto({ ...newAuto, cta_label: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
                 <input placeholder="Button Link (/p/...)" value={newAuto.cta_url} onChange={(e) => setNewAuto({ ...newAuto, cta_url: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
@@ -814,31 +958,78 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
               </p>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {integrations.map((appItem) => (
+              {integrations.map((appItem) => {
+                const draftVal = appDrafts[appItem.provider] ?? '';
+                const cfgKey = appItem.provider === 'webhook' ? 'webhook_url' : appItem.provider === 'telegram' ? 'channel' : appItem.provider === 'google_calendar' || appItem.provider === 'zoom' ? 'calendar_email' : 'handle';
+                return (
                 <div key={appItem.provider} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm">
-                  <div className="flex items-center justify-between">
-                    <div className="font-bold text-slate-900">{appItem.label}</div>
-                    <button
-                      onClick={() => saveIntegration(appItem, { connected: !appItem.connected })}
-                      className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${
-                        appItem.connected ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'
-                      }`}
-                    >
-                      {appItem.connected ? 'Connected' : 'Connect'}
-                    </button>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-bold text-slate-900">{appItem.provider === 'instagram' ? 'Instagram' : appItem.label}</div>
+                    <div className="flex items-center gap-2">
+                      {appItem.provider === 'instagram' && (
+                        <button
+                          type="button"
+                          onClick={() => setIgModalOpen(true)}
+                          className="px-3 py-1 rounded-full bg-gradient-to-r from-pink-600 to-orange-500 text-white text-xs font-bold cursor-pointer"
+                        >
+                          Connect Instagram
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => saveIntegration(appItem, {
+                          connected: !appItem.connected,
+                          config: { ...appItem.config, [cfgKey]: draftVal.trim() },
+                        })}
+                        className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${
+                          appItem.connected ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-900 text-white hover:bg-indigo-600'
+                        }`}
+                      >
+                        {appItem.connected ? 'Connected (Disconnect)' : 'Verify & Connect'}
+                      </button>
+                    </div>
                   </div>
+                  {appItem.provider === 'instagram' && (
+                    <div className="space-y-2">
+                      <div className="text-[11px] text-slate-500">
+                        Click <strong>Connect Instagram</strong> to open the Instagram connection popup (supports multiple accounts, no Facebook Page needed).
+                      </div>
+                      {igAccounts.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {igAccounts.map((acc) => (
+                            <span key={acc.id} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-pink-50 border border-pink-200 text-[11px] font-semibold text-pink-800">
+                              {acc.handle}
+                              <button
+                                type="button"
+                                onClick={() => api(`/api/instagram-accounts/${acc.id}`, { method: 'DELETE' }).then(refreshAll)}
+                                className="text-rose-500 hover:text-rose-700 cursor-pointer"
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
                   <input
-                    placeholder={appItem.provider === 'webhook' ? 'https://hooks.zapier.com/...' : 'Account Handle / Channel / Email'}
-                    defaultValue={appItem.config?.handle || appItem.config?.channel || appItem.config?.webhook_url || appItem.config?.calendar_email || ''}
-                    onBlur={(e) => {
-                      const val = e.target.value;
-                      const key = appItem.provider === 'webhook' ? 'webhook_url' : appItem.provider === 'telegram' ? 'channel' : 'handle';
-                      saveIntegration(appItem, { config: { ...appItem.config, [key]: val } });
-                    }}
+                    placeholder={
+                      appItem.provider === 'webhook'
+                        ? 'Required: https://hooks.zapier.com/...'
+                        : appItem.provider === 'telegram'
+                          ? 'Required: @channel_username or t.me/...'
+                          : appItem.provider === 'discord'
+                            ? 'Required: Discord Server ID or invite URL'
+                            : appItem.provider === 'google_calendar' || appItem.provider === 'zoom'
+                              ? 'Required: account@gmail.com'
+                              : 'Required: @instagram_username'
+                    }
+                    value={draftVal}
+                    onChange={(e) => setAppDrafts({ ...appDrafts, [appItem.provider]: e.target.value })}
                     className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs"
                   />
                 </div>
-              ))}
+              ); })}
             </div>
           </div>
         )}
@@ -857,7 +1048,26 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
               </form>
 
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm">
-                <h2 className="font-extrabold text-slate-900">Captured Leads & Buyers ({leadsData.leads.length})</h2>
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-extrabold text-slate-900">Captured Leads & Buyers ({leadsData.leads.length})</h2>
+                  {leadsData.leads.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const csv = ['Name,Email,Handle,Source,CreatedAt', ...leadsData.leads.map((l) => `"${(l.name || '').replace(/"/g, '""')}","${l.email}","${l.ig_handle || ''}","${l.source}","${l.created_at}"`)].join('\n');
+                        const blob = new Blob([csv], { type: 'text/csv' });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement('a');
+                        a.href = url;
+                        a.download = 'orbitlink-leads.csv';
+                        a.click();
+                      }}
+                      className="px-3 py-1 rounded-lg bg-slate-900 text-white text-[11px] font-semibold cursor-pointer"
+                    >
+                      Export CSV
+                    </button>
+                  )}
+                </div>
                 <div className="space-y-2 max-h-72 overflow-y-auto">
                   {leadsData.leads.map((ld) => (
                     <div key={ld.id} className="p-3 rounded-xl bg-slate-50 border text-xs flex justify-between">
@@ -895,14 +1105,14 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
           </div>
         )}
 
-        {/* REFER 20% & PLANS (RAZORPAY CHECKOUT) */}
+        {/* REFER 5% & PLANS (RAZORPAY CHECKOUT) */}
         {tab === 'referrals' && (
           <div className="space-y-6">
             <div className="bg-gradient-to-r from-slate-950 via-indigo-950 to-fuchsia-950 text-white rounded-2xl p-6 space-y-3">
               <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase text-orange-300">
-                <Gift className="w-4 h-4" /> Partner & Referral Program — Earn 20%
+                <Gift className="w-4 h-4" /> Partner & Referral Program — Earn 5%
               </div>
-              <h2 className="text-xl font-extrabold">Invite Creators & Earn 20% of Every Plan They Select</h2>
+              <h2 className="text-xl font-extrabold">Invite Creators & Earn 5% of Every Plan They Select</h2>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <code className="px-3 py-2 rounded-xl bg-white/10 text-xs flex-1 break-all">{refUrl}</code>
                 <button
@@ -912,7 +1122,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                   <Copy className="w-3.5 h-3.5" /> Copy Link
                 </button>
               </div>
-              <div className="text-sm font-bold text-emerald-300 pt-1">Total 20% Referral Earnings: ₹{referrals.total_earned || 0}</div>
+              <div className="text-sm font-bold text-emerald-300 pt-1">Total 5% Referral Earnings: ₹{referrals.total_earned || 0}</div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -949,7 +1159,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
             </div>
 
             <div className="bg-white rounded-2xl border border-slate-200 p-5">
-              <h3 className="font-bold text-slate-900 mb-3">20% Referral Commission Ledger</h3>
+              <h3 className="font-bold text-slate-900 mb-3">5% Referral Commission Ledger</h3>
               <div className="space-y-2 text-xs">
                 {referrals.commissions.map((c) => (
                   <div key={c.id} className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border">
@@ -957,7 +1167,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                       <div className="font-bold">{c.referred_name || c.referred_email}</div>
                       <div className="text-slate-500">Selected {c.plan_selected} plan (₹{c.plan_amount})</div>
                     </div>
-                    <div className="text-emerald-600 font-extrabold">+₹{c.commission_amount} (20%)</div>
+                    <div className="text-emerald-600 font-extrabold">+₹{c.commission_amount} (5%)</div>
                   </div>
                 ))}
                 {referrals.commissions.length === 0 && <div className="text-slate-400">No referral commissions yet.</div>}
@@ -1015,12 +1225,14 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
         {tab === 'admin' && adminData && (
           <div className="space-y-6">
             <h2 className="text-xl font-extrabold text-slate-900">Platform Owner Razorpay Treasury & KYC Audit</h2>
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
               {[
                 ['Total Razorpay Collected', `₹${adminData.treasury.total_razorpay_collected}`],
                 ['4% Platform Commission', `₹${adminData.treasury.platform_fees_earned}`],
                 ['Subscription Revenue', `₹${adminData.treasury.subscription_revenue}`],
-                ['20% Referral Commissions', `₹${adminData.treasury.referral_commissions_20pct}`],
+                ['5% Referral Commissions', `₹${adminData.treasury.referral_commissions_5pct}`],
+                ['Total Creators', adminData.treasury.total_creators || 0],
+                ['Total Leads / Emails', adminData.treasury.total_leads || 0],
               ].map(([k, v]) => (
                 <div key={k} className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
                   <div className="text-xs text-slate-500">{k}</div>
@@ -1029,29 +1241,113 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
               ))}
             </div>
             <div className="bg-white rounded-2xl border border-slate-200 p-5 overflow-x-auto">
-              <h3 className="font-bold mb-3 text-sm">Registered Creators & Mandatory KYC Details</h3>
+              <h3 className="font-bold mb-3 text-sm">Creators Payout Ledger & Mandatory KYC Details</h3>
               <table className="w-full text-xs text-left">
                 <thead className="border-b text-slate-500">
                   <tr>
                     <th className="py-2">Creator</th>
-                    <th className="py-2">Instagram</th>
                     <th className="py-2">Plan</th>
-                    <th className="py-2">PAN / UPI</th>
-                    <th className="py-2">KYC</th>
+                    <th className="py-2">UPI / Bank / PAN</th>
+                    <th className="py-2">Pending Payout</th>
+                    <th className="py-2">Settled</th>
+                    <th className="py-2">Action</th>
                   </tr>
                 </thead>
                 <tbody>
                   {adminData.creators.map((c) => (
                     <tr key={c.id} className="border-b last:border-0">
-                      <td className="py-2 font-semibold">{c.full_name || c.email}</td>
-                      <td className="py-2">{c.instagram_handle}</td>
-                      <td className="py-2 uppercase">{c.plan} (₹{c.plan_price})</td>
-                      <td className="py-2">{c.pan_number} / {c.upi_id}</td>
-                      <td className="py-2">{c.kyc_completed ? 'Verified' : 'Pending'}</td>
+                      <td className="py-2.5 font-semibold">{c.full_name || c.email} <span className="text-slate-400">({c.instagram_handle || 'No IG'})</span></td>
+                      <td className="py-2.5 uppercase">{c.plan} (₹{c.plan_price})</td>
+                      <td className="py-2.5">{c.upi_id || `${c.bank_account} ${c.bank_ifsc}`} • {c.pan_number}</td>
+                      <td className="py-2.5 font-bold text-amber-600">₹{c.pending_payout || 0}</td>
+                      <td className="py-2.5 font-bold text-emerald-600">₹{c.paid_payout || 0}</td>
+                      <td className="py-2.5">
+                        {c.pending_payout > 0 ? (
+                          <button
+                            onClick={() => api(`/api/admin/mark-payout/${c.id}`, { method: 'POST' }).then(() => { notify('Marked creator payout as settled!'); refreshAll(); })}
+                            className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white font-semibold cursor-pointer"
+                          >
+                            Mark Paid
+                          </button>
+                        ) : (
+                          <span className="text-emerald-600 font-semibold">Done</span>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
+            </div>
+
+            {adminData.recent_orders?.length > 0 && (
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 overflow-x-auto">
+                <h3 className="font-bold mb-3 text-sm">Per-Customer Razorpay Collections</h3>
+                <table className="w-full text-xs text-left">
+                  <thead className="border-b text-slate-500">
+                    <tr>
+                      <th className="py-2">Customer</th>
+                      <th className="py-2">For Creator</th>
+                      <th className="py-2">Product</th>
+                      <th className="py-2">Paid (₹)</th>
+                      <th className="py-2">Creator Net</th>
+                      <th className="py-2">Payout</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {adminData.recent_orders.map((o) => (
+                      <tr key={o.id} className="border-b last:border-0">
+                        <td className="py-2">{o.buyer_name} ({o.buyer_email})</td>
+                        <td className="py-2 font-semibold">{o.creator_name || o.creator_username}</td>
+                        <td className="py-2">{o.product_title}</td>
+                        <td className="py-2 font-bold">₹{o.gross_amount}</td>
+                        <td className="py-2 text-emerald-600 font-semibold">₹{o.creator_net}</td>
+                        <td className="py-2 uppercase text-[10px] font-bold">{o.payout_status}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* CONNECT INSTAGRAM POPUP MODAL */}
+        {igModalOpen && (
+          <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4">
+            <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
+              <div className="flex items-center justify-between">
+                <h3 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
+                  <Instagram className="w-5 h-5 text-pink-600" /> Connect Instagram Account
+                </h3>
+                <button onClick={() => setIgModalOpen(false)} className="text-xs text-slate-500 cursor-pointer">Close</button>
+              </div>
+              <p className="text-xs text-slate-600 leading-relaxed">
+                For your account safety, Instagram passwords are never stored on OrbitLink. Use official Instagram Login (supports email, phone, or username on Instagram.com — no Facebook Page required) or link an @username below for AutoDM setup &amp; simulator testing.
+              </p>
+              <button
+                type="button"
+                onClick={startInstagramOAuth}
+                className="w-full py-2.5 rounded-xl bg-gradient-to-r from-pink-600 via-fuchsia-600 to-orange-500 text-white text-sm font-bold cursor-pointer"
+              >
+                Continue to Official Instagram.com Login →
+              </button>
+              <div className="relative flex items-center py-1">
+                <div className="flex-grow border-t border-slate-200" />
+                <span className="px-2 text-[11px] text-slate-400">OR ADD HANDLE FOR AUTODM</span>
+                <div className="flex-grow border-t border-slate-200" />
+              </div>
+              <form onSubmit={addInstagramHandle} className="flex gap-2">
+                <input
+                  required
+                  placeholder="@instagram_username"
+                  value={igNewHandle}
+                  onChange={(e) => setIgNewHandle(e.target.value)}
+                  className="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                />
+                <button type="submit" className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold cursor-pointer">
+                  Link
+                </button>
+              </form>
             </div>
           </div>
         )}

@@ -357,7 +357,14 @@ export default function PublicStorefront({ mode, identifier, navigate }) {
               </div>
               <div className="text-right shrink-0">
                 <div className="text-xl font-black text-slate-900">{total === 0 ? 'FREE' : `₹${total}`}</div>
-                {product.compare_price > total && <div className="text-xs line-through text-slate-400">₹{product.compare_price}</div>}
+                {product.compare_price > total && (
+                  <div className="flex items-center justify-end gap-1.5 mt-0.5">
+                    <span className="text-xs line-through text-slate-400">₹{product.compare_price}</span>
+                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">
+                      {Math.round(((product.compare_price - total) / product.compare_price) * 100)}% OFF
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -597,7 +604,14 @@ export default function PublicStorefront({ mode, identifier, navigate }) {
                   </div>
                   <div className="text-right shrink-0">
                     <div className="font-extrabold text-base">{p.price === 0 ? 'FREE' : `₹${p.price}`}</div>
-                    {p.compare_price > p.price && <div className="text-xs line-through opacity-50">₹{p.compare_price}</div>}
+                    {p.compare_price > p.price && (
+                      <div className="flex items-center justify-end gap-1 mt-0.5">
+                        <span className="text-xs line-through opacity-50">₹{p.compare_price}</span>
+                        <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-700">
+                          {Math.round(((p.compare_price - p.price) / p.compare_price) * 100)}% OFF
+                        </span>
+                      </div>
+                    )}
                   </div>
                 </div>
                 <div className="mt-4 flex items-center gap-2">
