@@ -244,7 +244,35 @@ function makeReferralCode(base = 'ORB') {
   return `${clean}${crypto.randomBytes(2).toString('hex').toUpperCase()}`;
 }
 
+function ensureOwnerAccountSeeded() {
+  const existingOwner = db.prepare('SELECT id FROM users WHERE email = ?').get('deveshhh013@gmail.com');
+  if (existingOwner) return;
+  const ownerPass = hashPassword('Devesh@2026');
+  const res = db.prepare(`
+    INSERT INTO users (
+      email, password_hash, role, full_name, phone, username, display_name, bio,
+      instagram_handle, category, city_state, pan_number, bank_account, bank_ifsc, upi_id,
+      kyc_completed, terms_accepted, plan_selected, plan, plan_price, theme, referral_code
+    ) VALUES (?, ?, 'admin', 'Devesh', '+91 9000000001', 'devesh', 'Devesh (OrbitLink Owner)',
+      'Founder of OrbitLink — Unlimited AutoDM, E-Books, Courses, Webinars & 1:1.',
+      '@devesh', 'Founder & Creator', 'India', 'OWNER0000F', '', '', 'owner@upi',
+      1, 1, 1, 'pro', 0, 'gradient', 'ORBITDEVESH')
+  `).run('deveshhh013@gmail.com', ownerPass);
+  const ownerId = Number(res.lastInsertRowid);
+  const apps = [
+    ['instagram', 'Instagram Graph API (AutoDM)'],
+    ['telegram', 'Telegram Community Bot'],
+    ['discord', 'Discord Role Sync'],
+    ['google_calendar', 'Google Calendar & Meet (1:1)'],
+    ['zoom', 'Zoom Meetings (Webinars)'],
+    ['webhook', 'Custom Webhook (Zapier / Make / n8n)'],
+  ];
+  const insInt = db.prepare('INSERT OR IGNORE INTO integrations (user_id, provider, label, connected, config_json) VALUES (?, ?, ?, 0, ?)');
+  for (const [provider, label] of apps) insInt.run(ownerId, provider, label, '{}');
+}
+
 function seedDatabase() {
+  ensureOwnerAccountSeeded();
   const existing = db.prepare('SELECT id FROM users WHERE email = ?').get('aarav@orbitlink.app');
   if (existing) return;
 
