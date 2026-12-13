@@ -223,8 +223,8 @@ app.post('/api/auth/register', (req, res) => {
   const passwordHash = hashPassword(password);
   const myCode = makeReferralCode(full_name || cleanEmail.split('@')[0]);
   const info = db.prepare(`
-    INSERT INTO users (email, password_hash, full_name, display_name, referral_code, referred_by)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO users (email, password_hash, full_name, display_name, plan_selected, referral_code, referred_by)
+    VALUES (?, ?, ?, ?, 0, ?, ?)
   `).run(cleanEmail, passwordHash, full_name || '', full_name || '', myCode, referredBy);
 
   const userId = Number(info.lastInsertRowid);
@@ -628,14 +628,85 @@ app.get('/api/referrals', requireAuth, (req, res) => {
   });
 });
 
-app.post('/api/plans/subscribe', requireAuth, async (req, res) => {
+async function createRazorpayOrSandboxOrder(amountInr, receipt, notes = {}) {
+  const keyId = process.env.RAZORPAY_KEY_ID;
+  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  if (amountInr <= 0) {
+    return { mode: 'free', order_id: `free_${Date.now()}`, amount_inr: 0 };
+  }
+  if (keyId && keySecret) {
+    const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
+    const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${auth}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        amount: amountInr * 100,
+        currency: 'INR',
+        receipt,
+        notes: { ...notes, collector: 'platform_main_razorpay' },
+      }),
+    });
+    const rzpData = await rzpRes.json();
+    if (!rzpRes.ok) {
+      throw new Error(rzpData?.error?.description || 'Razorpay order error');
+    }
+    return { mode: 'live', key_id: keyId, order_id: rzpData.id, amount_inr: amountInr };
+  }
+  return {
+    mode: 'sandbox',
+    order_id: `order_orb_${crypto.randomBytes(5).toString('hex')}`,
+    amount_inr: amountInr,
+  };
+}
+
+function verifyRazorpayPaymentSignature(orderId, paymentId, signature, mode, amountInr) {
+  const keySecret = process.env.RAZORPAY_KEY_SECRET;
+  if (amountInr <= 0) return true;
+  if (keySecret && (mode === 'live' || process.env.RAZORPAY_KEY_ID)) {
+    if (!orderId || !paymentId || !signature) return false;
+    const expected = crypto
+      .createHmac('sha256', keySecret)
+      .update(`${orderId}|${paymentId}`)
+      .digest('hex');
+    return expected === signature;
+  }
+  return mode === 'sandbox';
+}
+
+app.post('/api/plans/create-order', requireAuth, async (req, res) => {
   const planId = req.body?.plan_id;
   const billingCycle = req.body?.billing_cycle === 'recurring' ? 'recurring' : 'intro';
   const plan = PLANS[planId];
   if (!plan) return res.status(400).json({ error: 'Invalid plan selected.' });
 
   const chargedAmount = billingCycle === 'intro' && plan.introPrice !== undefined ? plan.introPrice : plan.price;
-  db.prepare('UPDATE users SET plan = ?, plan_price = ? WHERE id = ?').run(plan.id, chargedAmount, req.user.id);
+  try {
+    const order = await createRazorpayOrSandboxOrder(
+      chargedAmount,
+      `plan_${req.user.id}_${plan.id}_${Date.now()}`,
+      { user_id: String(req.user.id), plan_id: plan.id, type: 'subscription' }
+    );
+    res.json({ ...order, plan_id: plan.id, plan_name: plan.name });
+  } catch (err) {
+    res.status(502).json({ error: 'Unable to reach Razorpay API: ' + err.message });
+  }
+});
+
+app.post('/api/plans/subscribe', requireAuth, async (req, res) => {
+  const { plan_id: planId, billing_cycle, razorpay_order_id, razorpay_payment_id, razorpay_signature, mode } = req.body || {};
+  const billingCycle = billing_cycle === 'recurring' ? 'recurring' : 'intro';
+  const plan = PLANS[planId];
+  if (!plan) return res.status(400).json({ error: 'Invalid plan selected.' });
+
+  const chargedAmount = billingCycle === 'intro' && plan.introPrice !== undefined ? plan.introPrice : plan.price;
+  if (!verifyRazorpayPaymentSignature(razorpay_order_id, razorpay_payment_id, razorpay_signature, mode || 'sandbox', chargedAmount)) {
+    return res.status(400).json({ error: 'Razorpay payment verification failed for plan subscription.' });
+  }
+
+  db.prepare('UPDATE users SET plan = ?, plan_price = ?, plan_selected = 1 WHERE id = ?').run(plan.id, chargedAmount, req.user.id);
   const referralCredit = creditReferralIfApplicable(req.user, plan.id, chargedAmount);
   const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(req.user.id);
 
@@ -645,6 +716,22 @@ app.post('/api/plans/subscribe', requireAuth, async (req, res) => {
     payment_collector: 'Platform Owner Razorpay',
     referral_credited: referralCredit,
   });
+});
+
+app.get('/api/community-members', requireAuth, (req, res) => {
+  const members = db.prepare(`
+    SELECT cm.*, p.title as community_title
+    FROM community_members cm
+    JOIN products p ON cm.product_id = p.id
+    WHERE cm.creator_id = ? ORDER BY cm.id DESC
+  `).all(req.user.id);
+  res.json({ members });
+});
+
+app.patch('/api/community-members/:id/toggle', requireAuth, (req, res) => {
+  db.prepare("UPDATE community_members SET status = CASE WHEN status = 'active' THEN 'revoked' ELSE 'active' END WHERE id = ? AND creator_id = ?")
+    .run(Number(req.params.id), req.user.id);
+  res.json({ ok: true });
 });
 
 // ---------- Platform Owner Admin Treasury (Centralized Razorpay View) ----------
@@ -762,46 +849,16 @@ app.post('/api/payments/create-order', async (req, res) => {
     amount += Number(product.bump_price);
   }
 
-  const keyId = process.env.RAZORPAY_KEY_ID;
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
-
-  if (keyId && keySecret && amount > 0) {
-    try {
-      const auth = Buffer.from(`${keyId}:${keySecret}`).toString('base64');
-      const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
-        method: 'POST',
-        headers: {
-          Authorization: `Basic ${auth}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          amount: amount * 100,
-          currency: 'INR',
-          receipt: `orb_${product.id}_${Date.now()}`,
-          notes: { product_id: String(product.id), creator_id: String(product.user_id), collector: 'platform_main_razorpay' },
-        }),
-      });
-      const rzpData = await rzpRes.json();
-      if (!rzpRes.ok) return res.status(502).json({ error: rzpData?.error?.description || 'Razorpay order error' });
-      return res.json({
-        mode: 'live',
-        key_id: keyId,
-        order_id: rzpData.id,
-        amount_inr: amount,
-        coupon_applied: couponApplied,
-      });
-    } catch (err) {
-      return res.status(502).json({ error: 'Unable to reach Razorpay API: ' + err.message });
-    }
+  try {
+    const order = await createRazorpayOrSandboxOrder(
+      amount,
+      `orb_${product.id}_${Date.now()}`,
+      { product_id: String(product.id), creator_id: String(product.user_id), type: 'product' }
+    );
+    return res.json({ ...order, coupon_applied: couponApplied });
+  } catch (err) {
+    return res.status(502).json({ error: 'Unable to reach Razorpay API: ' + err.message });
   }
-
-  // Zero-cost Sandbox Mode (when Razorpay keys aren't set yet)
-  return res.json({
-    mode: 'sandbox',
-    order_id: `order_orb_${crypto.randomBytes(5).toString('hex')}`,
-    amount_inr: amount,
-    coupon_applied: couponApplied,
-  });
 });
 
 app.post('/api/payments/verify', (req, res) => {
@@ -822,15 +879,8 @@ app.post('/api/payments/verify', (req, res) => {
   }
   if (add_bump && product.bump_price > 0) amount += Number(product.bump_price);
 
-  const keySecret = process.env.RAZORPAY_KEY_SECRET;
-  if (mode === 'live' && keySecret && amount > 0) {
-    const expected = crypto
-      .createHmac('sha256', keySecret)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-      .digest('hex');
-    if (expected !== razorpay_signature) {
-      return res.status(400).json({ error: 'Invalid Razorpay signature.' });
-    }
+  if (!verifyRazorpayPaymentSignature(razorpay_order_id, razorpay_payment_id, razorpay_signature, mode || 'sandbox', amount)) {
+    return res.status(400).json({ error: 'Invalid Razorpay signature.' });
   }
 
   const creator = db.prepare('SELECT plan FROM users WHERE id = ?').get(product.user_id);
@@ -859,6 +909,11 @@ app.post('/api/payments/verify', (req, res) => {
   db.prepare('INSERT INTO leads (user_id, name, email, source) VALUES (?, ?, ?, ?)').run(
     product.user_id, buyer_name.trim(), buyer_email.trim().toLowerCase(), `purchase:${product.type}`
   );
+  if (product.type === 'community') {
+    const meta = safeJsonParse(product.meta_json, {});
+    db.prepare('INSERT INTO community_members (creator_id, product_id, member_name, member_email, handle, platform) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(product.user_id, product.id, buyer_name.trim(), buyer_email.trim().toLowerCase(), (buyer_answer || '').trim(), meta.platform || 'Telegram');
+  }
 
   fireConnectedWebhook(product.user_id, 'order.paid', {
     order_id: Number(orderRes.lastInsertRowid),

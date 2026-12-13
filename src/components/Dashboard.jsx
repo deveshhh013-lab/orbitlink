@@ -1,26 +1,27 @@
 import React, { useEffect, useState } from 'react';
 import {
-  BarChart3, BookOpen, CheckCircle2, Copy, CreditCard, ExternalLink,
-  Gift, Instagram, Layers, Link2, LogOut, Mail, MessageSquare,
-  Plug, Plus, Send, ShieldAlert, ShieldCheck, Sparkles, Trash2, Upload, Users,
+  BarChart3, BookOpen, Check, CheckCircle2, Copy, CreditCard, ExternalLink,
+  Gift, Instagram, Link2, LogOut, Mail, Plug, Plus, Send,
+  ShieldAlert, ShieldCheck, Smartphone, Sparkles, Trash2, Upload, Users,
 } from 'lucide-react';
-import { api } from '../api';
+import { api, subscribeWithRazorpay } from '../api';
 
 const PRODUCT_TYPES = [
   { id: 'ebook', label: 'E-Book (PDF Upload)' },
   { id: 'digital', label: 'Digital Product / Template' },
-  { id: 'course', label: 'Online Course' },
+  { id: 'course', label: 'Online Course (Modules + Quiz + Cert)' },
   { id: 'webinar', label: 'Webinar / Live Event' },
   { id: 'booking', label: '1:1 Booking Session' },
-  { id: 'community', label: 'Paid Telegram / Discord' },
+  { id: 'community', label: 'Paid Telegram / Discord Community' },
   { id: 'lead_magnet', label: 'Free Lead Magnet' },
   { id: 'locked_content', label: 'Locked Content (Paywall)' },
 ];
 
 export default function Dashboard({ user, setUser, onLogout, navigate }) {
-  const [tab, setTab] = useState(user.kyc_completed ? 'overview' : 'kyc');
+  const [tab, setTab] = useState('overview');
   const [banner, setBanner] = useState('');
   const [errMsg, setErrMsg] = useState('');
+  const [payingPlan, setPayingPlan] = useState('');
 
   const [dash, setDash] = useState({ stats: {}, orders: [] });
   const [links, setLinks] = useState([]);
@@ -29,11 +30,11 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
   const [dmLogs, setDmLogs] = useState([]);
   const [integrations, setIntegrations] = useState([]);
   const [leadsData, setLeadsData] = useState({ leads: [], broadcasts: [] });
+  const [communityMembers, setCommunityMembers] = useState([]);
   const [referrals, setReferrals] = useState({ referral_code: user.referral_code, commission_pct: 20, referred_users: [], commissions: [], total_earned: 0 });
   const [plans, setPlans] = useState([]);
   const [adminData, setAdminData] = useState(null);
 
-  // Forms
   const [kyc, setKyc] = useState({
     full_name: user.full_name || '',
     phone: user.phone || '',
@@ -61,6 +62,12 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
     type: 'ebook', title: '', subtitle: '', description: '', price: 299, compare_price: 599,
     coupon_code: '', coupon_discount_pct: 0, bump_title: '', bump_price: 0,
     checkout_question: '', file_url: '', file_name: '', meeting_url: '', community_url: '', locked_body: '',
+    course_modules_text: 'Module 1: Getting Started | Lesson 1, Lesson 2',
+    course_quiz_q: 'Ready to apply this framework?',
+    course_quiz_opts: 'Yes, let us launch!, Need review',
+    booking_slots_text: 'Mon 6:00 PM IST, Wed 7:30 PM IST, Sat 11:00 AM IST',
+    webinar_date: 'Sunday, 7:00 PM IST',
+    community_platform: 'Telegram',
   });
   const [uploadingFile, setUploadingFile] = useState(false);
 
@@ -68,7 +75,8 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
     name: '', trigger_type: 'comment', post_label: 'Reel #1', keywords: 'GUIDE, LINK',
     match_any: false, public_reply: 'Sent to your DM! 🚀',
     dm_message: 'Hey {{username}}! Here is the resource you requested:',
-    cta_label: 'Open Link', cta_url: '', follow_check: true, collect_email: true, followup_message: '',
+    cta_label: 'Open Link', cta_url: '', follow_check: true, collect_email: true,
+    followup_message: 'Hey {{username}}, did you check out the link I sent?',
   });
   const [simForm, setSimForm] = useState({ trigger_type: 'comment', ig_handle: '@rahul_demo', comment_text: 'Send LINK please!' });
   const [simOutput, setSimOutput] = useState(null);
@@ -76,7 +84,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
 
   async function refreshAll() {
     try {
-      const [d, l, p, a, i, ld, ref, pl] = await Promise.all([
+      const [d, l, p, a, i, ld, ref, pl, cm] = await Promise.all([
         api('/api/dashboard'),
         api('/api/links'),
         api('/api/products'),
@@ -85,6 +93,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
         api('/api/leads'),
         api('/api/referrals'),
         api('/api/plans'),
+        api('/api/community-members'),
       ]);
       setDash(d);
       setLinks(l.links || []);
@@ -95,6 +104,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
       setLeadsData(ld);
       setReferrals(ref);
       setPlans(pl.plans || []);
+      setCommunityMembers(cm.members || []);
       if (user.role === 'admin') {
         const adm = await api('/api/admin/overview');
         setAdminData(adm);
@@ -111,7 +121,22 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
   function notify(msg) {
     setErrMsg('');
     setBanner(msg);
-    setTimeout(() => setBanner(''), 4000);
+    setTimeout(() => setBanner(''), 4500);
+  }
+
+  async function subscribePlan(planId) {
+    setErrMsg('');
+    setPayingPlan(planId);
+    try {
+      const res = await subscribeWithRazorpay(planId, user, 'intro');
+      setUser(res.user);
+      notify(`Activated ${planId.toUpperCase()} plan (Collected via Platform Owner Razorpay).`);
+      refreshAll();
+    } catch (err) {
+      setErrMsg(err.message);
+    } finally {
+      setPayingPlan('');
+    }
   }
 
   async function submitKyc(e) {
@@ -120,8 +145,8 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
     try {
       const res = await api('/api/kyc', { method: 'POST', body: JSON.stringify(kyc) });
       setUser(res.user);
-      notify('Creator KYC & profile saved! Your OrbitLink storefront is now live.');
-      setTab('overview');
+      notify('Creator KYC & profile verified! You can now publish links, E-Books, and AutoDMs.');
+      setTab('store');
     } catch (err) {
       setErrMsg(err.message);
     }
@@ -132,7 +157,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
     try {
       const res = await api('/api/profile', { method: 'POST', body: JSON.stringify(profileCfg) });
       setUser(res.user);
-      notify('Theme & analytics pixels updated.');
+      notify('Theme & tracking pixels updated.');
     } catch (err) {
       setErrMsg(err.message);
     }
@@ -168,7 +193,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
     try {
       await api('/api/links', { method: 'POST', body: JSON.stringify(newLink) });
       setNewLink({ title: '', subtitle: '', url: '' });
-      notify('Bio link added.');
+      notify('Bio link published.');
       refreshAll();
     } catch (err) {
       setErrMsg(err.message);
@@ -177,14 +202,38 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
 
   async function createProduct(e) {
     e.preventDefault();
-    try {
-      await api('/api/products', { method: 'POST', body: JSON.stringify(newProd) });
-      setNewProd({
-        type: 'ebook', title: '', subtitle: '', description: '', price: 299, compare_price: 599,
-        coupon_code: '', coupon_discount_pct: 0, bump_title: '', bump_price: 0,
-        checkout_question: '', file_url: '', file_name: '', meeting_url: '', community_url: '', locked_body: '',
+    const meta = {};
+    if (newProd.type === 'course') {
+      meta.certificate = true;
+      meta.drip = 'Self-Paced / Drip Ready';
+      meta.modules = newProd.course_modules_text.split('\n').filter(Boolean).map((line) => {
+        const [titlePart, lessonsPart] = line.split('|');
+        return {
+          title: (titlePart || 'Module').trim(),
+          lessons: (lessonsPart || 'Lesson 1').split(',').map((s) => s.trim()).filter(Boolean),
+        };
       });
-      notify('Product & standalone Payment Page created!');
+      meta.quiz = {
+        question: newProd.course_quiz_q,
+        options: newProd.course_quiz_opts.split(',').map((s) => s.trim()).filter(Boolean),
+        answerIndex: 0,
+      };
+    } else if (newProd.type === 'booking') {
+      meta.slots = newProd.booking_slots_text.split(',').map((s) => s.trim()).filter(Boolean);
+    } else if (newProd.type === 'webinar') {
+      meta.date = newProd.webinar_date;
+    } else if (newProd.type === 'community') {
+      meta.platform = newProd.community_platform;
+    }
+
+    try {
+      await api('/api/products', { method: 'POST', body: JSON.stringify({ ...newProd, meta }) });
+      setNewProd((prev) => ({
+        ...prev,
+        title: '', subtitle: '', description: '', file_url: '', file_name: '',
+        meeting_url: '', community_url: '', locked_body: '',
+      }));
+      notify('Product & standalone Payment Page published!');
       refreshAll();
     } catch (err) {
       setErrMsg(err.message);
@@ -195,7 +244,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
     e.preventDefault();
     try {
       await api('/api/automations', { method: 'POST', body: JSON.stringify(newAuto) });
-      notify('AutoDM rule created!');
+      notify('AutoDM flow published!');
       refreshAll();
     } catch (err) {
       setErrMsg(err.message);
@@ -236,35 +285,88 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
     try {
       await api('/api/broadcasts', { method: 'POST', body: JSON.stringify(broadcastForm) });
       setBroadcastForm({ subject: '', body: '' });
-      notify('Email broadcast logged for all captured leads!');
+      notify('Email broadcast queued for all captured leads!');
       refreshAll();
     } catch (err) {
       setErrMsg(err.message);
     }
   }
 
-  async function subscribePlan(planId) {
-    try {
-      const res = await api('/api/plans/subscribe', {
-        method: 'POST',
-        body: JSON.stringify({ plan_id: planId, billing_cycle: 'intro' }),
-      });
-      setUser(res.user);
-      notify(`Plan switched to ${planId.toUpperCase()} (Collected via Platform Razorpay).`);
-      refreshAll();
-    } catch (err) {
-      setErrMsg(err.message);
-    }
+  // Mandatory Step 2 Onboarding: Creator signs up (Name+Email) -> Selects Plan & Pays via Razorpay -> Enters Dashboard
+  if (!user.plan_selected && user.role !== 'admin') {
+    return (
+      <div className="min-h-screen bg-slate-950 text-white py-12 px-4 flex flex-col items-center justify-center">
+        <div className="max-w-5xl w-full space-y-8">
+          <div className="text-center space-y-2">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 text-xs font-semibold text-indigo-300">
+              Step 2 of 2 • Choose Your OrbitLink Plan
+            </div>
+            <h1 className="text-3xl sm:text-4xl font-black">Welcome, {user.full_name || user.email}!</h1>
+            <p className="text-sm text-slate-300">Select your plan and complete Razorpay checkout to unlock your SuperProfile-style Creator Dashboard.</p>
+          </div>
+
+          {errMsg && <div className="p-3.5 rounded-xl bg-rose-500/20 border border-rose-400 text-rose-200 text-sm text-center">{errMsg}</div>}
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+            {plans.map((pl) => {
+              const highlight = pl.id === 'creator';
+              return (
+                <div key={pl.id} className={`rounded-3xl p-6 border-2 flex flex-col justify-between ${highlight ? 'border-indigo-500 bg-gradient-to-b from-indigo-950/90 to-slate-900 shadow-2xl' : 'border-white/15 bg-white/5'}`}>
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="font-extrabold text-lg">{pl.name}</div>
+                      {highlight && <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-500 text-white">POPULAR</span>}
+                    </div>
+                    <div>
+                      {pl.introPrice > 0 ? (
+                        <div>
+                          <span className="text-3xl font-black text-white">₹{pl.introPrice}</span>
+                          <span className="text-xs text-indigo-300"> 1st month, then ₹{pl.price}/mo</span>
+                        </div>
+                      ) : (
+                        <span className="text-3xl font-black text-white">₹0</span>
+                      )}
+                    </div>
+                    <p className="text-xs text-slate-300 leading-relaxed">{pl.description}</p>
+                    <div className="text-[11px] text-emerald-300 flex items-center gap-1.5 pt-1">
+                      <Check className="w-3.5 h-3.5" /> 4% platform fee • 20% partner referral rewards
+                    </div>
+                  </div>
+                  <button
+                    disabled={payingPlan === pl.id}
+                    onClick={() => subscribePlan(pl.id)}
+                    className={`mt-6 w-full py-3 rounded-xl text-xs font-bold cursor-pointer ${
+                      highlight ? 'bg-gradient-to-r from-indigo-500 via-pink-500 to-orange-500 text-white' : 'bg-white text-slate-900 hover:bg-slate-200'
+                    }`}
+                  >
+                    {payingPlan === pl.id
+                      ? 'Opening Razorpay...'
+                      : pl.introPrice > 0
+                        ? `Pay ₹${pl.introPrice} via Razorpay & Enter`
+                        : 'Start Free Starter (1 Reel) →'}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+          <div className="text-center">
+            <button onClick={onLogout} className="text-xs text-slate-400 hover:text-white underline cursor-pointer">
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </div>
+    );
   }
 
   const navItems = [
-    { id: 'overview', label: 'Overview', icon: BarChart3 },
-    { id: 'kyc', label: user.kyc_completed ? 'KYC & Appearance' : 'Complete KYC *', icon: ShieldCheck },
-    { id: 'store', label: 'Bio, E-Books & Store', icon: BookOpen },
+    { id: 'overview', label: 'Analytics & Sales', icon: BarChart3 },
+    { id: 'store', label: 'SuperLink & Store', icon: BookOpen },
     { id: 'autodm', label: 'Instagram AutoDM', icon: Instagram },
     { id: 'apps', label: 'Connected Apps', icon: Plug },
-    { id: 'leads', label: 'Leads & Emails', icon: Mail },
+    { id: 'leads', label: 'Leads, Emails & VIP', icon: Mail },
     { id: 'referrals', label: 'Refer 20% & Plans', icon: Gift },
+    { id: 'kyc', label: user.kyc_completed ? 'KYC & Appearance' : 'Complete KYC *', icon: ShieldCheck },
   ];
   if (user.role === 'admin') {
     navItems.push({ id: 'admin', label: 'Razorpay Treasury', icon: CreditCard });
@@ -277,15 +379,13 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
       {/* Sidebar */}
       <aside className="w-full md:w-64 bg-slate-950 text-slate-200 flex flex-col justify-between p-4 shrink-0">
         <div className="space-y-6">
-          <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500 via-pink-500 to-orange-500 flex items-center justify-center font-black text-white">
-                O
-              </div>
-              <div>
-                <div className="font-extrabold text-white leading-none">OrbitLink</div>
-                <div className="text-[10px] text-indigo-300 mt-0.5 uppercase">{user.plan} Plan</div>
-              </div>
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-500 via-pink-500 to-orange-500 flex items-center justify-center font-black text-white shadow">
+              O
+            </div>
+            <div>
+              <div className="font-extrabold text-white leading-none">OrbitLink</div>
+              <div className="text-[10px] text-indigo-300 mt-1 uppercase tracking-wider">{user.plan} Plan</div>
             </div>
           </div>
 
@@ -315,7 +415,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
               onClick={() => navigate(`/u/${user.username}`)}
               className="w-full flex items-center justify-between px-3 py-2 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-white cursor-pointer"
             >
-              <span>View /u/{user.username}</span>
+              <span>Open /u/{user.username}</span>
               <ExternalLink className="w-3.5 h-3.5" />
             </button>
           )}
@@ -331,11 +431,16 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
       {/* Main Content */}
       <main className="flex-1 p-4 sm:p-8 max-w-6xl w-full mx-auto space-y-6">
         {!user.kyc_completed && (
-          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 flex items-start gap-3 text-sm text-amber-900">
-            <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-            <div>
-              <strong>Mandatory Creator Details Required:</strong> Complete your full profile, PAN, and Bank/UPI details in <em>Complete KYC</em> to publish links, E-Books, and AutoDM funnels.
+          <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-3 text-sm text-amber-900">
+            <div className="flex items-start gap-2.5">
+              <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+              <div>
+                <strong>Complete KYC Before Publishing:</strong> Explore everything freely! Submit your full profile, PAN & Bank/UPI when ready to publish links, E-Books, or AutoDM funnels.
+              </div>
             </div>
+            <button onClick={() => setTab('kyc')} className="px-3.5 py-1.5 rounded-xl bg-amber-600 text-white text-xs font-bold cursor-pointer">
+              Complete KYC Now
+            </button>
           </div>
         )}
         {banner && <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-medium">{banner}</div>}
@@ -346,15 +451,15 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
           <div className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h1 className="text-2xl font-extrabold text-slate-900">Welcome, {user.display_name || user.full_name || user.email}</h1>
-                <p className="text-sm text-slate-500">All customer sales collect in Platform Owner's Razorpay (4% platform commission).</p>
+                <h1 className="text-2xl font-extrabold text-slate-900">Creator Studio — {user.display_name || user.full_name || user.email}</h1>
+                <p className="text-sm text-slate-500">All customer sales collect into Platform Owner's Razorpay (4% platform commission).</p>
               </div>
               {user.username && (
                 <button
                   onClick={() => navigate(`/u/${user.username}`)}
                   className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  Open My OrbitLink <ExternalLink className="w-3.5 h-3.5" />
+                  Open Live SuperLink <ExternalLink className="w-3.5 h-3.5" />
                 </button>
               )}
             </div>
@@ -363,8 +468,8 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
               {[
                 ['Gross Sales', `₹${dash.stats.gross_revenue || 0}`, 'Collected via Razorpay'],
                 ['Net Creator Balance', `₹${dash.stats.net_earnings || 0}`, `After 4% fee (₹${dash.stats.platform_fees || 0})`],
-                ['AutoDMs Triggered', dash.stats.dms_sent || 0, 'Instagram Comment & Story'],
-                ['20% Referral Earned', `₹${dash.stats.referral_earned || 0}`, `${dash.stats.leads_captured || 0} leads captured`],
+                ['AutoDMs Triggered', dash.stats.dms_sent || 0, 'Comment, Story & Live'],
+                ['20% Referral Earned', `₹${dash.stats.referral_earned || 0}`, `${dash.stats.leads_captured || 0} leads • ${dash.stats.profile_views || 0} views`],
               ].map(([title, val, sub]) => (
                 <div key={title} className="bg-white rounded-2xl p-4 border border-slate-200 shadow-sm">
                   <div className="text-xs font-medium text-slate-500">{title}</div>
@@ -381,10 +486,10 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                   <thead className="text-slate-500 border-b">
                     <tr>
                       <th className="py-2">Buyer</th>
-                      <th className="py-2">Product</th>
+                      <th className="py-2">Offering</th>
                       <th className="py-2">Gross</th>
                       <th className="py-2">4% Fee</th>
-                      <th className="py-2">Your Net</th>
+                      <th className="py-2">Creator Net</th>
                       <th className="py-2">Mode</th>
                     </tr>
                   </thead>
@@ -400,7 +505,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                       </tr>
                     ))}
                     {dash.orders.length === 0 && (
-                      <tr><td colSpan={6} className="py-4 text-center text-slate-400">No orders yet. Share your OrbitLink!</td></tr>
+                      <tr><td colSpan={6} className="py-4 text-center text-slate-400">No orders yet. Create an E-Book or Course in SuperLink & Store!</td></tr>
                     )}
                   </tbody>
                 </table>
@@ -409,156 +514,177 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
           </div>
         )}
 
-        {/* MANDATORY KYC & APPEARANCE */}
-        {tab === 'kyc' && (
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            <form onSubmit={submitKyc} className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-sm">
-              <h2 className="text-lg font-extrabold text-slate-900">Mandatory Creator KYC & Payout Details</h2>
-              <p className="text-xs text-slate-500">Every creator must submit complete details before publishing links or selling on OrbitLink.</p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <input required placeholder="Full Legal Name *" value={kyc.full_name} onChange={(e) => setKyc({ ...kyc, full_name: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <input required placeholder="Mobile Number *" value={kyc.phone} onChange={(e) => setKyc({ ...kyc, phone: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <input required placeholder="Unique Username (e.g. rahul) *" value={kyc.username} onChange={(e) => setKyc({ ...kyc, username: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <input required placeholder="Instagram Handle (@...) *" value={kyc.instagram_handle} onChange={(e) => setKyc({ ...kyc, instagram_handle: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <input required placeholder="Display Name *" value={kyc.display_name} onChange={(e) => setKyc({ ...kyc, display_name: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <input required placeholder="City & State *" value={kyc.city_state} onChange={(e) => setKyc({ ...kyc, city_state: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <input required placeholder="PAN Number *" value={kyc.pan_number} onChange={(e) => setKyc({ ...kyc, pan_number: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm uppercase" />
-                <input placeholder="UPI ID (e.g. name@okicici)" value={kyc.upi_id} onChange={(e) => setKyc({ ...kyc, upi_id: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <input placeholder="Bank Account Number" value={kyc.bank_account} onChange={(e) => setKyc({ ...kyc, bank_account: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <input placeholder="Bank IFSC Code" value={kyc.bank_ifsc} onChange={(e) => setKyc({ ...kyc, bank_ifsc: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm uppercase" />
-              </div>
-              <textarea rows={2} placeholder="Creator Bio..." value={kyc.bio} onChange={(e) => setKyc({ ...kyc, bio: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
-                <input type="checkbox" checked={kyc.terms_accepted} onChange={(e) => setKyc({ ...kyc, terms_accepted: e.target.checked })} />
-                <span>I accept OrbitLink Terms, Privacy Policy & 4% platform fee collected via Platform Razorpay.</span>
-              </label>
-              <button type="submit" className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold cursor-pointer hover:bg-indigo-700">
-                Save Mandatory KYC & Activate Storefront
-              </button>
-            </form>
-
-            <form onSubmit={saveAppearance} className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-sm h-fit">
-              <h2 className="text-lg font-extrabold text-slate-900">Theme & Tracking Pixels</h2>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Public Bio Theme</label>
-                <select value={profileCfg.theme} onChange={(e) => setProfileCfg({ ...profileCfg, theme: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
-                  <option value="light">Crisp Light</option>
-                  <option value="dark">Deep Charcoal Dark</option>
-                  <option value="gradient">Electric Indigo Gradient</option>
-                  <option value="sunset">Instagram Pink-Orange Sunset</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Google Analytics ID (Tracking Only)</label>
-                <input placeholder="G-XXXXXXXXXX" value={profileCfg.ga_pixel_id} onChange={(e) => setProfileCfg({ ...profileCfg, ga_pixel_id: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Meta Pixel ID (Tracking Only — No Ad Runner)</label>
-                <input placeholder="123456789012" value={profileCfg.meta_pixel_id} onChange={(e) => setProfileCfg({ ...profileCfg, meta_pixel_id: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-              </div>
-              <button type="submit" className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold cursor-pointer">
-                Save Appearance
-              </button>
-            </form>
-          </div>
-        )}
-
-        {/* BIO LINKS, E-BOOKS & ALL SUPERPROFILE PRODUCTS */}
+        {/* SUPERLINK & STORE WITH LIVE MOBILE PHONE PREVIEW */}
         {tab === 'store' && (
-          <div className="space-y-6">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Add Bio Link */}
-              <form onSubmit={createLink} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm h-fit">
-                <h2 className="font-extrabold text-slate-900 flex items-center gap-2"><Link2 className="w-4 h-4 text-indigo-600" /> Add Link-in-Bio Block</h2>
-                <input required placeholder="Link Title" value={newLink.title} onChange={(e) => setNewLink({ ...newLink, title: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <input placeholder="Subtitle (optional)" value={newLink.subtitle} onChange={(e) => setNewLink({ ...newLink, subtitle: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <input required placeholder="https://..." value={newLink.url} onChange={(e) => setNewLink({ ...newLink, url: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <button type="submit" className="px-4 py-2 rounded-xl bg-indigo-600 text-white text-xs font-semibold cursor-pointer">Add Link</button>
-                <div className="pt-3 border-t space-y-2">
+          <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
+            <div className="xl:col-span-2 space-y-6">
+              {/* Create Product / Course / Webinar / 1:1 / Community / E-Book */}
+              <form onSubmit={createProduct} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm">
+                <h2 className="font-extrabold text-slate-900 flex items-center gap-2"><Plus className="w-4 h-4 text-fuchsia-600" /> Add Offering & Payment Page</h2>
+                <select value={newProd.type} onChange={(e) => setNewProd({ ...newProd, type: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-semibold">
+                  {PRODUCT_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
+                </select>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <input required placeholder="Title (e.g. Viral Reels E-Book)" value={newProd.title} onChange={(e) => setNewProd({ ...newProd, title: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                  <input placeholder="Subtitle" value={newProd.subtitle} onChange={(e) => setNewProd({ ...newProd, subtitle: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                </div>
+                <textarea rows={2} placeholder="Description" value={newProd.description} onChange={(e) => setNewProd({ ...newProd, description: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <div className="grid grid-cols-2 gap-2.5">
+                  <input type="number" min="0" placeholder="Price (₹)" value={newProd.price} onChange={(e) => setNewProd({ ...newProd, price: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                  <input type="number" min="0" placeholder="Original Price (₹)" value={newProd.compare_price} onChange={(e) => setNewProd({ ...newProd, compare_price: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                </div>
+
+                {(newProd.type === 'ebook' || newProd.type === 'digital' || newProd.type === 'lead_magnet') && (
+                  <div className="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-300 space-y-2">
+                    <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
+                      <Upload className="w-4 h-4 text-indigo-600" />
+                      <span>{uploadingFile ? 'Uploading...' : 'Upload E-Book / PDF / File (up to 10MB)'}</span>
+                      <input type="file" onChange={handleFileSelect} className="hidden" />
+                    </label>
+                    <input placeholder="Or paste File URL" value={newProd.file_url} onChange={(e) => setNewProd({ ...newProd, file_url: e.target.value })} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white" />
+                  </div>
+                )}
+
+                {newProd.type === 'course' && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 space-y-2 text-xs">
+                    <div className="font-bold text-emerald-900">Course Modules, Quiz & Certificate</div>
+                    <textarea rows={2} placeholder="Module 1: Title | Lesson 1, Lesson 2" value={newProd.course_modules_text} onChange={(e) => setNewProd({ ...newProd, course_modules_text: e.target.value })} className="w-full rounded-lg border border-emerald-200 bg-white p-2" />
+                    <input placeholder="Completion Quiz Question" value={newProd.course_quiz_q} onChange={(e) => setNewProd({ ...newProd, course_quiz_q: e.target.value })} className="w-full rounded-lg border border-emerald-200 bg-white p-2" />
+                    <input placeholder="Options (comma separated, 1st is correct)" value={newProd.course_quiz_opts} onChange={(e) => setNewProd({ ...newProd, course_quiz_opts: e.target.value })} className="w-full rounded-lg border border-emerald-200 bg-white p-2" />
+                  </div>
+                )}
+
+                {newProd.type === 'booking' && (
+                  <div className="space-y-2">
+                    <input placeholder="Available 1:1 Slots (comma separated)" value={newProd.booking_slots_text} onChange={(e) => setNewProd({ ...newProd, booking_slots_text: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+                    <input placeholder="Google Meet / Zoom Link" value={newProd.meeting_url} onChange={(e) => setNewProd({ ...newProd, meeting_url: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                  </div>
+                )}
+
+                {newProd.type === 'webinar' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input placeholder="Webinar Date & Time" value={newProd.webinar_date} onChange={(e) => setNewProd({ ...newProd, webinar_date: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                    <input placeholder="Zoom / Live Stream Link" value={newProd.meeting_url} onChange={(e) => setNewProd({ ...newProd, meeting_url: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                  </div>
+                )}
+
+                {newProd.type === 'community' && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <select value={newProd.community_platform} onChange={(e) => setNewProd({ ...newProd, community_platform: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                      <option value="Telegram">Telegram Group / Channel</option>
+                      <option value="Discord">Discord Server</option>
+                    </select>
+                    <input placeholder="Invite URL (unlocked on payment)" value={newProd.community_url} onChange={(e) => setNewProd({ ...newProd, community_url: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                  </div>
+                )}
+
+                {newProd.type === 'locked_content' && (
+                  <textarea rows={2} placeholder="Secret paywalled text revealed after Razorpay payment..." value={newProd.locked_body} onChange={(e) => setNewProd({ ...newProd, locked_body: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                )}
+
+                <div className="grid grid-cols-2 gap-2">
+                  <input placeholder="Coupon Code (e.g. SAVE20)" value={newProd.coupon_code} onChange={(e) => setNewProd({ ...newProd, coupon_code: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs uppercase" />
+                  <input type="number" placeholder="Discount %" value={newProd.coupon_discount_pct} onChange={(e) => setNewProd({ ...newProd, coupon_discount_pct: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+                </div>
+
+                <button type="submit" className="w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-fuchsia-600 text-white text-sm font-semibold cursor-pointer">
+                  Publish Offering & Payment Page
+                </button>
+              </form>
+
+              {/* Bio Links */}
+              <form onSubmit={createLink} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm">
+                <h3 className="font-extrabold text-slate-900 flex items-center gap-2"><Link2 className="w-4 h-4 text-indigo-600" /> Bio Links</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input required placeholder="Title" value={newLink.title} onChange={(e) => setNewLink({ ...newLink, title: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+                  <input placeholder="Subtitle" value={newLink.subtitle} onChange={(e) => setNewLink({ ...newLink, subtitle: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+                  <input required placeholder="https://..." value={newLink.url} onChange={(e) => setNewLink({ ...newLink, url: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
+                </div>
+                <button type="submit" className="px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold cursor-pointer">Add Link</button>
+                <div className="space-y-1.5 pt-2">
                   {links.map((l) => (
                     <div key={l.id} className="flex items-center justify-between text-xs p-2.5 rounded-xl bg-slate-50 border">
-                      <div>
-                        <div className="font-bold">{l.title}</div>
-                        <div className="text-slate-500">{l.clicks} clicks</div>
-                      </div>
+                      <span><strong>{l.title}</strong> • {l.clicks} clicks</span>
                       <button type="button" onClick={() => api(`/api/links/${l.id}`, { method: 'DELETE' }).then(refreshAll)} className="text-rose-500 cursor-pointer"><Trash2 className="w-4 h-4" /></button>
                     </div>
                   ))}
                 </div>
               </form>
 
-              {/* Create Product / E-Book / Payment Page */}
-              <form onSubmit={createProduct} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm">
-                <h2 className="font-extrabold text-slate-900 flex items-center gap-2"><Plus className="w-4 h-4 text-fuchsia-600" /> Create E-Book / Course / Webinar / Payment Page</h2>
-                <select value={newProd.type} onChange={(e) => setNewProd({ ...newProd, type: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm font-medium">
-                  {PRODUCT_TYPES.map((t) => <option key={t.id} value={t.id}>{t.label}</option>)}
-                </select>
-                <input required placeholder="Title (e.g. Viral Reels E-Book)" value={newProd.title} onChange={(e) => setNewProd({ ...newProd, title: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <input placeholder="Subtitle" value={newProd.subtitle} onChange={(e) => setNewProd({ ...newProd, subtitle: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <textarea rows={2} placeholder="Description" value={newProd.description} onChange={(e) => setNewProd({ ...newProd, description: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                <div className="grid grid-cols-2 gap-2.5">
-                  <input type="number" min="0" placeholder="Price (₹)" value={newProd.price} onChange={(e) => setNewProd({ ...newProd, price: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                  <input type="number" min="0" placeholder="Compare Price (₹)" value={newProd.compare_price} onChange={(e) => setNewProd({ ...newProd, compare_price: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              {/* Existing Products List */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-3">
+                <h3 className="font-extrabold text-slate-900">Your Published Storefront Items ({products.length})</h3>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {products.map((p) => (
+                    <div key={p.id} className="p-3.5 rounded-xl border border-slate-200 flex items-start justify-between gap-2">
+                      <div className="space-y-1">
+                        <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">{p.type}</span>
+                        <div className="font-bold text-sm">{p.title}</div>
+                        <div className="text-xs text-slate-500">₹{p.price} • {p.sales_count} sales</div>
+                        <button onClick={() => navigate(`/p/${p.slug}`)} className="text-xs text-indigo-600 underline inline-flex items-center gap-1 cursor-pointer">
+                          /p/{p.slug} <ExternalLink className="w-3 h-3" />
+                        </button>
+                      </div>
+                      <button onClick={() => api(`/api/products/${p.id}`, { method: 'DELETE' }).then(refreshAll)} className="text-rose-500 cursor-pointer"><Trash2 className="w-4 h-4" /></button>
+                    </div>
+                  ))}
                 </div>
-
-                {/* File upload for E-books / Digital / Lead Magnet */}
-                <div className="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-300 space-y-2">
-                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer">
-                    <Upload className="w-4 h-4 text-indigo-600" />
-                    <span>{uploadingFile ? 'Uploading...' : 'Upload E-Book / PDF / Zip (up to 10MB)'}</span>
-                    <input type="file" onChange={handleFileSelect} className="hidden" />
-                  </label>
-                  <input placeholder="Or paste File / Download URL" value={newProd.file_url} onChange={(e) => setNewProd({ ...newProd, file_url: e.target.value })} className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs bg-white" />
-                </div>
-
-                {(newProd.type === 'webinar' || newProd.type === 'booking') && (
-                  <input placeholder="Zoom / Google Meet Link" value={newProd.meeting_url} onChange={(e) => setNewProd({ ...newProd, meeting_url: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                )}
-                {newProd.type === 'community' && (
-                  <input placeholder="Telegram / Discord Invite Link" value={newProd.community_url} onChange={(e) => setNewProd({ ...newProd, community_url: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                )}
-                {newProd.type === 'locked_content' && (
-                  <textarea rows={2} placeholder="Secret paywalled text revealed after Razorpay payment..." value={newProd.locked_body} onChange={(e) => setNewProd({ ...newProd, locked_body: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-                )}
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <input placeholder="Coupon Code (e.g. SAVE20)" value={newProd.coupon_code} onChange={(e) => setNewProd({ ...newProd, coupon_code: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs uppercase" />
-                  <input type="number" placeholder="Discount %" value={newProd.coupon_discount_pct} onChange={(e) => setNewProd({ ...newProd, coupon_discount_pct: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-xs" />
-                </div>
-                <button type="submit" className="w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-fuchsia-600 text-white text-sm font-semibold cursor-pointer">
-                  Publish Product & Generate Payment Page
-                </button>
-              </form>
+              </div>
             </div>
 
-            {/* Existing Products */}
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm">
-              <h3 className="font-extrabold text-slate-900 mb-3">Your Storefront Offerings & Payment Pages</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {products.map((p) => (
-                  <div key={p.id} className="p-4 rounded-xl border border-slate-200 flex items-start justify-between gap-3">
-                    <div className="space-y-1">
-                      <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">{p.type}</span>
-                      <div className="font-bold text-sm">{p.title}</div>
-                      <div className="text-xs text-slate-500">₹{p.price} • {p.sales_count} sales</div>
-                      <button onClick={() => navigate(`/p/${p.slug}`)} className="text-xs text-indigo-600 underline inline-flex items-center gap-1 cursor-pointer">
-                        Open Payment Page (/p/{p.slug}) <ExternalLink className="w-3 h-3" />
-                      </button>
+            {/* LIVE MOBILE PHONE PREVIEW (SuperProfile-style) */}
+            <div className="xl:col-span-1">
+              <div className="sticky top-6 bg-white rounded-3xl border border-slate-200 p-4 shadow-sm space-y-3">
+                <div className="flex items-center justify-between text-xs font-bold text-slate-700">
+                  <span className="flex items-center gap-1.5"><Smartphone className="w-4 h-4 text-indigo-600" /> Live Mobile Storefront Preview</span>
+                  {user.username && (
+                    <button onClick={() => navigate(`/u/${user.username}`)} className="text-indigo-600 underline cursor-pointer">Full Page</button>
+                  )}
+                </div>
+                <div className="mx-auto w-full max-w-[300px] rounded-[2.2rem] border-[6px] border-slate-900 bg-gradient-to-b from-slate-950 via-indigo-950 to-slate-900 text-white p-4 space-y-3 shadow-2xl min-h-[520px] max-h-[600px] overflow-y-auto">
+                  <div className="w-16 h-1.5 bg-white/20 rounded-full mx-auto" />
+                  <div className="text-center space-y-1 pt-1">
+                    <div className="w-12 h-12 mx-auto rounded-2xl bg-gradient-to-br from-indigo-500 via-pink-500 to-orange-500 flex items-center justify-center font-black text-lg">
+                      {(user.display_name || user.full_name || 'O').slice(0, 1).toUpperCase()}
                     </div>
-                    <button onClick={() => api(`/api/products/${p.id}`, { method: 'DELETE' }).then(refreshAll)} className="text-rose-500 cursor-pointer"><Trash2 className="w-4 h-4" /></button>
+                    <div className="font-bold text-sm">{user.display_name || user.full_name || 'Your Name'}</div>
+                    <div className="text-[11px] text-indigo-300">{user.instagram_handle || '@yourhandle'}</div>
+                    <div className="text-[11px] text-slate-300 line-clamp-2">{user.bio || 'Creator bio appears here'}</div>
                   </div>
-                ))}
+                  {links.map((l) => (
+                    <div key={l.id} className="p-2.5 rounded-xl bg-white/10 border border-white/15 text-[11px] font-semibold flex justify-between items-center">
+                      <span className="truncate">{l.title}</span>
+                      <ExternalLink className="w-3 h-3 shrink-0 opacity-70" />
+                    </div>
+                  ))}
+                  <div className="text-[10px] font-bold uppercase tracking-wider text-indigo-300 pt-1">Products & Offerings</div>
+                  {products.slice(0, 5).map((p) => (
+                    <div key={p.id} className="p-3 rounded-2xl bg-white text-slate-900 space-y-1">
+                      <div className="flex justify-between items-start gap-2">
+                        <span className="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700">{p.type}</span>
+                        <span className="text-xs font-extrabold">{p.price === 0 ? 'FREE' : `₹${p.price}`}</span>
+                      </div>
+                      <div className="font-bold text-xs leading-snug">{p.title}</div>
+                      <div className="w-full py-1.5 rounded-lg bg-indigo-600 text-white text-[10px] font-bold text-center">
+                        {p.price === 0 ? 'Get Free' : 'Buy via Razorpay'}
+                      </div>
+                    </div>
+                  ))}
+                  {products.length === 0 && (
+                    <div className="text-[11px] text-center text-slate-400 py-8">Add your first E-Book or Course to see it live here!</div>
+                  )}
+                </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* INSTAGRAM AUTODM & LIVE SIMULATOR */}
+        {/* INSTAGRAM AUTODM + VISUAL FLOW + SIMULATOR */}
         {tab === 'autodm' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <form onSubmit={createAutomation} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm">
               <div className="flex items-center justify-between">
-                <h2 className="font-extrabold text-slate-900 flex items-center gap-2"><Instagram className="w-4 h-4 text-pink-600" /> Create AutoDM Rule</h2>
+                <h2 className="font-extrabold text-slate-900 flex items-center gap-2"><Instagram className="w-4 h-4 text-pink-600" /> AutoDM Funnel Builder</h2>
                 <span className="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
                   {user.plan === 'starter' ? `${automations.length}/1 Free Reel Limit` : 'Unlimited Reels'}
                 </span>
@@ -573,19 +699,20 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                 </select>
                 <input placeholder="Target Reel / Post" value={newAuto.post_label} onChange={(e) => setNewAuto({ ...newAuto, post_label: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
               </div>
-              <input placeholder="Trigger Keywords (comma separated: GUIDE, LINK)" value={newAuto.keywords} onChange={(e) => setNewAuto({ ...newAuto, keywords: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              <input placeholder="Trigger Keywords (GUIDE, LINK)" value={newAuto.keywords} onChange={(e) => setNewAuto({ ...newAuto, keywords: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
               <input placeholder="Public Comment Reply" value={newAuto.public_reply} onChange={(e) => setNewAuto({ ...newAuto, public_reply: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
               <textarea required rows={2} placeholder="DM Message (use {{username}})" value={newAuto.dm_message} onChange={(e) => setNewAuto({ ...newAuto, dm_message: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
               <div className="grid grid-cols-2 gap-2.5">
                 <input placeholder="DM Button Label" value={newAuto.cta_label} onChange={(e) => setNewAuto({ ...newAuto, cta_label: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
                 <input placeholder="Button Link (/p/...)" value={newAuto.cta_url} onChange={(e) => setNewAuto({ ...newAuto, cta_url: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
               </div>
+              <input placeholder="Auto Follow-up DM (optional)" value={newAuto.followup_message} onChange={(e) => setNewAuto({ ...newAuto, followup_message: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-xs" />
               <div className="flex flex-wrap gap-4 text-xs">
                 <label className="flex items-center gap-1.5"><input type="checkbox" checked={newAuto.follow_check} onChange={(e) => setNewAuto({ ...newAuto, follow_check: e.target.checked })} /> Follow-Check Gate</label>
                 <label className="flex items-center gap-1.5"><input type="checkbox" checked={newAuto.collect_email} onChange={(e) => setNewAuto({ ...newAuto, collect_email: e.target.checked })} /> Capture Email in DM</label>
               </div>
               <button type="submit" className="w-full py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 via-pink-600 to-orange-500 text-white text-sm font-semibold cursor-pointer">
-                Save AutoDM Rule
+                Publish AutoDM Flow
               </button>
 
               <div className="pt-3 border-t space-y-2">
@@ -606,10 +733,21 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
               </div>
             </form>
 
-            {/* Simulator + Meta Webhook Info */}
             <div className="space-y-5">
+              {/* Visual AutoDM Flow Preview */}
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2.5 shadow-sm">
+                <div className="text-xs font-extrabold uppercase text-slate-500">Live Instagram Flow Sequence</div>
+                <div className="space-y-2 text-xs">
+                  <div className="p-2.5 rounded-xl bg-pink-50 border border-pink-200">1. Trigger ({newAuto.trigger_type}): <strong>{newAuto.keywords || 'Any comment'}</strong></div>
+                  {newAuto.public_reply && <div className="p-2.5 rounded-xl bg-slate-50 border">2. Public Comment Reply: "{newAuto.public_reply}"</div>}
+                  {newAuto.follow_check && <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200">3. Follow-Check Gate: Prompts user to follow first</div>}
+                  {newAuto.collect_email && <div className="p-2.5 rounded-xl bg-teal-50 border border-teal-200">4. Lead Capture: Collects email in DM</div>}
+                  <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200">5. Instant DM + CTA Button: <strong>{newAuto.cta_label || 'Open Link'}</strong></div>
+                </div>
+              </div>
+
               <form onSubmit={runSimulation} className="bg-slate-950 text-white rounded-2xl p-5 space-y-3 shadow-sm">
-                <h2 className="font-extrabold flex items-center gap-2"><Sparkles className="w-4 h-4 text-orange-400" /> Live Instagram Comment-to-DM Simulator</h2>
+                <h2 className="font-extrabold flex items-center gap-2"><Sparkles className="w-4 h-4 text-orange-400" /> Live Comment-to-DM Simulator</h2>
                 <div className="grid grid-cols-2 gap-2.5">
                   <select value={simForm.trigger_type} onChange={(e) => setSimForm({ ...simForm, trigger_type: e.target.value })} className="rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-sm">
                     <option value="comment">Comment on Reel</option>
@@ -638,25 +776,23 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                 )}
               </form>
 
-              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2 text-xs shadow-sm">
-                <div className="font-extrabold text-slate-900">Free Meta Graph API Webhook Endpoint</div>
-                <div className="p-2.5 rounded-lg bg-slate-100 font-mono break-all">
-                  Callback: {window.location.origin}/api/webhooks/instagram
-                </div>
-                <div className="text-slate-500">Recent DM Logs: {dmLogs.length} events recorded.</div>
+              <div className="bg-white rounded-2xl border border-slate-200 p-4 space-y-1.5 text-xs shadow-sm">
+                <div className="font-extrabold text-slate-900">Free Meta Graph API Webhook</div>
+                <div className="p-2 rounded-lg bg-slate-100 font-mono break-all">{window.location.origin}/api/webhooks/instagram</div>
+                <div className="text-slate-500">DM Logs Recorded: {dmLogs.length}</div>
               </div>
             </div>
           </div>
         )}
 
-        {/* CONNECTED APPS HUB */}
+        {/* CONNECTED APPS */}
         {tab === 'apps' && (
           <div className="space-y-4">
             <div>
               <h2 className="text-xl font-extrabold text-slate-900">Connected External Apps Hub</h2>
               <p className="text-xs text-slate-500">
-                Creators connect their own Instagram, Telegram, Discord, Calendar, Zoom, or Zapier/n8n Webhooks.
-                {user.plan === 'starter' && ' (Free Starter allows 1 connected app; upgrade to connect unlimited apps.)'}
+                Connect Instagram, Telegram, Discord, Google Calendar, Zoom, or Zapier/Make/n8n Webhooks.
+                {user.plan === 'starter' && ' (Free Starter allows 1 connected app.)'}
               </p>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -674,7 +810,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                     </button>
                   </div>
                   <input
-                    placeholder={appItem.provider === 'webhook' ? 'https://hooks.zapier.com/...' : 'Account Handle / ID / URL'}
+                    placeholder={appItem.provider === 'webhook' ? 'https://hooks.zapier.com/...' : 'Account Handle / Channel / Email'}
                     defaultValue={appItem.config?.handle || appItem.config?.channel || appItem.config?.webhook_url || appItem.config?.calendar_email || ''}
                     onBlur={(e) => {
                       const val = e.target.value;
@@ -689,36 +825,59 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
           </div>
         )}
 
-        {/* LEADS & EMAIL MARKETING */}
+        {/* LEADS, EMAIL BROADCASTS & PAID COMMUNITY ACCESS */}
         {tab === 'leads' && (
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <form onSubmit={sendBroadcast} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm h-fit">
-              <h2 className="font-extrabold text-slate-900">Email Marketing Broadcast</h2>
-              <input required placeholder="Email Subject" value={broadcastForm.subject} onChange={(e) => setBroadcastForm({ ...broadcastForm, subject: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-              <textarea required rows={4} placeholder="Write message to all captured leads & buyers..." value={broadcastForm.body} onChange={(e) => setBroadcastForm({ ...broadcastForm, body: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-              <button type="submit" className="px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold cursor-pointer">
-                Send to {leadsData.leads.length} Leads
-              </button>
-            </form>
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+              <form onSubmit={sendBroadcast} className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm h-fit">
+                <h2 className="font-extrabold text-slate-900">Email Marketing Broadcast</h2>
+                <input required placeholder="Email Subject" value={broadcastForm.subject} onChange={(e) => setBroadcastForm({ ...broadcastForm, subject: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <textarea required rows={4} placeholder="Write message to all captured leads & buyers..." value={broadcastForm.body} onChange={(e) => setBroadcastForm({ ...broadcastForm, body: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <button type="submit" className="px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs font-semibold cursor-pointer">
+                  Send to {leadsData.leads.length} Leads
+                </button>
+              </form>
+
+              <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm">
+                <h2 className="font-extrabold text-slate-900">Captured Leads & Buyers ({leadsData.leads.length})</h2>
+                <div className="space-y-2 max-h-72 overflow-y-auto">
+                  {leadsData.leads.map((ld) => (
+                    <div key={ld.id} className="p-3 rounded-xl bg-slate-50 border text-xs flex justify-between">
+                      <div>
+                        <div className="font-bold">{ld.name || 'Subscriber'}</div>
+                        <div className="text-slate-500">{ld.email} {ld.ig_handle}</div>
+                      </div>
+                      <span className="text-[10px] font-semibold text-indigo-600">{ld.source}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
 
             <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-3 shadow-sm">
-              <h2 className="font-extrabold text-slate-900">Captured Leads & Buyers ({leadsData.leads.length})</h2>
-              <div className="space-y-2 max-h-80 overflow-y-auto">
-                {leadsData.leads.map((ld) => (
-                  <div key={ld.id} className="p-3 rounded-xl bg-slate-50 border text-xs flex justify-between">
+              <h2 className="font-extrabold text-slate-900 flex items-center gap-2"><Users className="w-4 h-4 text-sky-600" /> Paid Telegram / Discord Community Access Manager</h2>
+              <div className="space-y-2 text-xs">
+                {communityMembers.map((m) => (
+                  <div key={m.id} className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border">
                     <div>
-                      <div className="font-bold">{ld.name || 'Subscriber'}</div>
-                      <div className="text-slate-500">{ld.email} {ld.ig_handle}</div>
+                      <div className="font-bold">{m.member_name} ({m.handle || m.member_email})</div>
+                      <div className="text-slate-500">{m.community_title} • {m.platform}</div>
                     </div>
-                    <span className="text-[10px] font-semibold text-indigo-600">{ld.source}</span>
+                    <button
+                      onClick={() => api(`/api/community-members/${m.id}/toggle`, { method: 'PATCH' }).then(refreshAll)}
+                      className={`px-3 py-1 rounded-full font-semibold cursor-pointer ${m.status === 'active' ? 'bg-emerald-100 text-emerald-700' : 'bg-rose-100 text-rose-700'}`}
+                    >
+                      {m.status === 'active' ? 'Active (Click to Revoke)' : 'Revoked'}
+                    </button>
                   </div>
                 ))}
+                {communityMembers.length === 0 && <div className="text-slate-400">No paid community members yet.</div>}
               </div>
             </div>
           </div>
         )}
 
-        {/* REFER 20% & PLANS */}
+        {/* REFER 20% & PLANS (RAZORPAY CHECKOUT) */}
         {tab === 'referrals' && (
           <div className="space-y-6">
             <div className="bg-gradient-to-r from-slate-950 via-indigo-950 to-fuchsia-950 text-white rounded-2xl p-6 space-y-3">
@@ -726,7 +885,6 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                 <Gift className="w-4 h-4" /> Partner & Referral Program — Earn 20%
               </div>
               <h2 className="text-xl font-extrabold">Invite Creators & Earn 20% of Every Plan They Select</h2>
-              <p className="text-xs text-slate-300">Share your referral link below. Whenever a creator joins and chooses a paid plan (₹99 / ₹249 / ₹499), 20% is automatically credited to you.</p>
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <code className="px-3 py-2 rounded-xl bg-white/10 text-xs flex-1 break-all">{refUrl}</code>
                 <button
@@ -759,13 +917,13 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                       <p className="text-xs text-slate-600 mt-2 leading-relaxed">{pl.description}</p>
                     </div>
                     <button
-                      disabled={current}
+                      disabled={current || payingPlan === pl.id}
                       onClick={() => subscribePlan(pl.id)}
                       className={`mt-4 w-full py-2.5 rounded-xl text-xs font-semibold cursor-pointer ${
                         current ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-900 text-white hover:bg-indigo-600'
                       }`}
                     >
-                      {current ? 'Current Active Plan' : `Select ${pl.name}`}
+                      {current ? 'Current Active Plan' : payingPlan === pl.id ? 'Opening Razorpay...' : pl.introPrice > 0 ? `Pay ₹${pl.introPrice} via Razorpay` : `Switch to ${pl.name}`}
                     </button>
                   </div>
                 );
@@ -787,6 +945,51 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                 {referrals.commissions.length === 0 && <div className="text-slate-400">No referral commissions yet.</div>}
               </div>
             </div>
+          </div>
+        )}
+
+        {/* MANDATORY KYC & APPEARANCE */}
+        {tab === 'kyc' && (
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <form onSubmit={submitKyc} className="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-sm">
+              <h2 className="text-lg font-extrabold text-slate-900">Mandatory Creator KYC & Payout Details</h2>
+              <p className="text-xs text-slate-500">Required before publishing your public SuperLink, E-Books, or AutoDM rules.</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <input required placeholder="Full Legal Name *" value={kyc.full_name} onChange={(e) => setKyc({ ...kyc, full_name: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <input required placeholder="Mobile Number *" value={kyc.phone} onChange={(e) => setKyc({ ...kyc, phone: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <input required placeholder="Unique Username (e.g. rahul) *" value={kyc.username} onChange={(e) => setKyc({ ...kyc, username: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <input required placeholder="Instagram Handle (@...) *" value={kyc.instagram_handle} onChange={(e) => setKyc({ ...kyc, instagram_handle: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <input required placeholder="Display Name *" value={kyc.display_name} onChange={(e) => setKyc({ ...kyc, display_name: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <input required placeholder="City & State *" value={kyc.city_state} onChange={(e) => setKyc({ ...kyc, city_state: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <input required placeholder="PAN Number *" value={kyc.pan_number} onChange={(e) => setKyc({ ...kyc, pan_number: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm uppercase" />
+                <input placeholder="UPI ID (e.g. name@okicici)" value={kyc.upi_id} onChange={(e) => setKyc({ ...kyc, upi_id: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <input placeholder="Bank Account Number" value={kyc.bank_account} onChange={(e) => setKyc({ ...kyc, bank_account: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+                <input placeholder="Bank IFSC Code" value={kyc.bank_ifsc} onChange={(e) => setKyc({ ...kyc, bank_ifsc: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm uppercase" />
+              </div>
+              <textarea rows={2} placeholder="Creator Bio..." value={kyc.bio} onChange={(e) => setKyc({ ...kyc, bio: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input type="checkbox" checked={kyc.terms_accepted} onChange={(e) => setKyc({ ...kyc, terms_accepted: e.target.checked })} />
+                <span>I accept OrbitLink Terms, Privacy Policy & 4% platform fee collected via Platform Razorpay.</span>
+              </label>
+              <button type="submit" className="px-5 py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-semibold cursor-pointer hover:bg-indigo-700">
+                Save Mandatory KYC & Publish Storefront
+              </button>
+            </form>
+
+            <form onSubmit={saveAppearance} className="bg-white rounded-2xl border border-slate-200 p-6 space-y-4 shadow-sm h-fit">
+              <h2 className="text-lg font-extrabold text-slate-900">Theme & Tracking Pixels</h2>
+              <select value={profileCfg.theme} onChange={(e) => setProfileCfg({ ...profileCfg, theme: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                <option value="light">Crisp Light</option>
+                <option value="dark">Deep Charcoal Dark</option>
+                <option value="gradient">Electric Indigo Gradient</option>
+                <option value="sunset">Instagram Pink-Orange Sunset</option>
+              </select>
+              <input placeholder="Google Analytics ID (G-...)" value={profileCfg.ga_pixel_id} onChange={(e) => setProfileCfg({ ...profileCfg, ga_pixel_id: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              <input placeholder="Meta Pixel ID (Tracking Only)" value={profileCfg.meta_pixel_id} onChange={(e) => setProfileCfg({ ...profileCfg, meta_pixel_id: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              <button type="submit" className="w-full py-2.5 rounded-xl bg-slate-900 text-white text-sm font-semibold cursor-pointer">
+                Save Appearance
+              </button>
+            </form>
           </div>
         )}
 

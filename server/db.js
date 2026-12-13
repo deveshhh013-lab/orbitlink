@@ -35,6 +35,7 @@ db.exec(`
     upi_id TEXT NOT NULL DEFAULT '',
     kyc_completed INTEGER NOT NULL DEFAULT 0,
     terms_accepted INTEGER NOT NULL DEFAULT 0,
+    plan_selected INTEGER NOT NULL DEFAULT 0,
     plan TEXT NOT NULL DEFAULT 'starter',
     plan_price INTEGER NOT NULL DEFAULT 0,
     theme TEXT NOT NULL DEFAULT 'light',
@@ -202,7 +203,26 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now')),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS community_members (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    creator_id INTEGER NOT NULL,
+    product_id INTEGER NOT NULL,
+    member_name TEXT NOT NULL,
+    member_email TEXT NOT NULL,
+    handle TEXT NOT NULL DEFAULT '',
+    platform TEXT NOT NULL DEFAULT 'Telegram',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    FOREIGN KEY (creator_id) REFERENCES users(id) ON DELETE CASCADE
+  );
 `);
+
+try {
+  db.exec('ALTER TABLE users ADD COLUMN plan_selected INTEGER NOT NULL DEFAULT 1');
+} catch {
+  // Column already exists
+}
 
 function hashPassword(password) {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -233,10 +253,10 @@ function seedDatabase() {
     INSERT INTO users (
       email, password_hash, role, full_name, phone, username, display_name, bio,
       instagram_handle, category, city_state, pan_number, bank_account, bank_ifsc, upi_id,
-      kyc_completed, terms_accepted, plan, plan_price, theme, referral_code
+      kyc_completed, terms_accepted, plan_selected, plan, plan_price, theme, referral_code
     ) VALUES (?, ?, 'admin', 'OrbitLink Platform Owner', '+91 9876500001', 'orbitadmin', 'OrbitLink Official',
       'Official platform owner & centralized Razorpay treasury account.', '@orbitlink.app', 'Platform',
-      'Mumbai, MH', 'ABCDE1234F', '000011112222', 'HDFC0000001', 'orbitlink@upi', 1, 1, 'pro', 1499, 'dark', 'ORBITADMIN')
+      'Mumbai, MH', 'ABCDE1234F', '000011112222', 'HDFC0000001', 'orbitlink@upi', 1, 1, 1, 'pro', 499, 'dark', 'ORBITADMIN')
   `).run('admin@orbitlink.app', adminPass);
 
   const demoPass = hashPassword('Demo@1234');
@@ -258,12 +278,12 @@ function seedDatabase() {
     INSERT INTO users (
       email, password_hash, role, full_name, phone, username, display_name, bio,
       instagram_handle, category, city_state, pan_number, bank_account, bank_ifsc, upi_id,
-      kyc_completed, terms_accepted, plan, plan_price, theme, referral_code,
+      kyc_completed, terms_accepted, plan_selected, plan, plan_price, theme, referral_code,
       ga_pixel_id, meta_pixel_id, testimonials_json, faqs_json, social_links_json, profile_views
     ) VALUES (?, ?, 'creator', 'Aarav Mehta', '+91 9820012345', 'aarav', 'Aarav Mehta',
       'Helping creators grow from 0 to 100K with Reels, AI workflows & digital products.',
       '@aaravcreates', 'Creator & Educator', 'Bengaluru, KA', 'BNZPM2501F', '918273645501', 'ICIC0000412', 'aarav@okicici',
-      1, 1, 'creator', 249, 'gradient', 'ORBITAARAV',
+      1, 1, 1, 'creator', 249, 'gradient', 'ORBITAARAV',
       'G-ORBIT8821', '104928374651', ?, ?, ?, 1840)
   `).run('aarav@orbitlink.app', demoPass, testimonials, faqs, socials);
 
@@ -274,9 +294,9 @@ function seedDatabase() {
   const refUser = db.prepare(`
     INSERT INTO users (
       email, password_hash, role, full_name, phone, username, display_name, bio,
-      instagram_handle, kyc_completed, terms_accepted, plan, plan_price, referral_code, referred_by
+      instagram_handle, kyc_completed, terms_accepted, plan_selected, plan, plan_price, referral_code, referred_by
     ) VALUES (?, ?, 'creator', 'Neha Kapoor', '+91 9811122233', 'neha', 'Neha Kapoor',
-      'Canva template designer & social strategist.', '@nehadesigns', 1, 1, 'creator', 249, 'ORBITNEHA1', ?)
+      'Canva template designer & social strategist.', '@nehadesigns', 1, 1, 1, 'creator', 249, 'ORBITNEHA1', ?)
   `).run('neha@orbitlink.app', refPass, aaravId);
 
   db.prepare(`
@@ -319,6 +339,11 @@ function seedDatabase() {
     JSON.stringify({
       drip: 'Weekly module unlock',
       certificate: true,
+      quiz: {
+        question: 'Which trigger starts an Instagram Comment-to-DM funnel?',
+        options: ['Keyword comment on Reel/Post', 'Manual cold email', 'Paid banner ad'],
+        answerIndex: 0
+      },
       modules: [
         { title: 'Module 1: Niche & Offer Architecture', lessons: ['Finding a ₹499 problem', 'Structuring E-book + Upsell'] },
         { title: 'Module 2: Instagram AutoDM Funnels', lessons: ['High-converting Reel CTAs', 'Follow-Check + Email Capture'] },

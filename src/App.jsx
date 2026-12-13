@@ -95,7 +95,7 @@ export default function App() {
             {path === '/privacy' ? 'OrbitLink Privacy Policy' : 'OrbitLink Terms of Service'}
           </h1>
           <p className="text-sm text-slate-600 leading-relaxed">
-            OrbitLink collects mandatory creator KYC details (name, contact, PAN, bank/UPI) solely for creator identity verification and payout settlement. Customer payments are processed via the Platform Owner's Razorpay gateway with a transparent 4% platform commission. Instagram AutoDM integrations operate strictly via official Meta Graph API webhooks authorized by each creator.
+            OrbitLink collects mandatory creator KYC details (name, contact, PAN, bank/UPI) before publishing products or AutoDM workflows. Customer and creator subscription payments process through Platform Owner's Razorpay gateway with a transparent 4% platform commission. Instagram AutoDM integrates via official Meta Graph API webhooks authorized by each creator.
           </p>
         </div>
       </div>
@@ -111,14 +111,14 @@ export default function App() {
   }
 
   const features = [
-    { icon: Sparkles, title: 'Link-in-Bio Storefront', desc: 'Custom orbitlink/username page with themes, testimonials, FAQs & links.' },
+    { icon: Sparkles, title: 'SuperLink Bio Storefront', desc: 'Custom orbitlink/username page with live preview, themes, testimonials & FAQs.' },
     { icon: Instagram, title: 'Instagram & Story AutoDM', desc: 'Comment-to-DM, Story Reply, Live triggers, Follow-Check & Email Capture.' },
-    { icon: BookOpen, title: 'E-Books & Digital Files', desc: 'Upload your own PDFs/files and deliver automatically after Razorpay payment.' },
-    { icon: GraduationCap, title: 'Online Courses', desc: 'Modules, lessons, drip schedules, quizzes & completion certificates.' },
+    { icon: BookOpen, title: 'E-Books & Payment Pages', desc: 'Upload your own PDFs/files and sell via standalone /p/ checkout links.' },
+    { icon: GraduationCap, title: 'Courses, Quizzes & Certificates', desc: 'Structured modules, interactive lesson player, quiz & verified certificates.' },
     { icon: Video, title: 'Webinars & Live Events', desc: 'Free or paid masterclasses with automatic Zoom/Meet link unlock.' },
-    { icon: Calendar, title: '1:1 Coaching Bookings', desc: 'Calendar slot booking with automatic meeting links & reminders.' },
-    { icon: Users, title: 'Paid Telegram / Discord', desc: 'Monetize VIP groups with instant invite delivery upon checkout.' },
-    { icon: Lock, title: 'Lead Magnets & Paywalls', desc: 'Capture emails with freebies or lock secret content behind paywalls.' },
+    { icon: Calendar, title: '1:1 Coaching Bookings', desc: 'Pickable calendar slots with automatic Google Meet/Zoom confirmation.' },
+    { icon: Users, title: 'Paid Telegram / Discord', desc: 'Auto-invite members on payment and manage/revoke access from your dashboard.' },
+    { icon: Lock, title: 'Lead Magnets & Paywalls', desc: 'Capture emails with freebies or lock secret content behind Razorpay paywalls.' },
     { icon: Plug, title: 'Connected Apps Hub', desc: 'Connect Instagram, Telegram, Discord, Calendar, Zoom & Zapier/n8n webhooks.' },
   ];
 
@@ -127,14 +127,14 @@ export default function App() {
       {/* Header */}
       <header className="sticky top-0 z-30 bg-white/90 backdrop-blur border-b border-slate-200">
         <div className="max-w-6xl mx-auto px-4 h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 via-pink-500 to-orange-500 flex items-center justify-center text-white font-black shadow">
               O
             </div>
             <span className="font-extrabold text-lg tracking-tight">OrbitLink</span>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2 sm:gap-3">
             {deferredPrompt && (
               <button
                 onClick={() => deferredPrompt.prompt()}
@@ -144,7 +144,7 @@ export default function App() {
               </button>
             )}
             <button onClick={() => navigate('/u/aarav')} className="px-3 py-1.5 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer">
-              Live Demo Bio
+              Live Demo Store
             </button>
             <button onClick={() => setAuthModal('login')} className="px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-slate-100 cursor-pointer">
               Sign In
@@ -156,40 +156,75 @@ export default function App() {
         </div>
       </header>
 
-      {/* Hero */}
-      <section className="bg-slate-950 text-white py-16 px-4">
-        <div className="max-w-5xl mx-auto text-center space-y-6">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 border border-white/15 text-xs font-semibold text-indigo-300">
-            <Sparkles className="w-3.5 h-3.5 text-orange-400" /> SuperProfile-Class Creator Store + AutoDM • ₹0 Infrastructure Ready
+      {/* SuperProfile-Style Split Hero with Interactive Phone Preview */}
+      <section className="bg-slate-950 text-white py-14 px-4">
+        <div className="max-w-6xl mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 items-center">
+          <div className="lg:col-span-7 space-y-6 text-center lg:text-left">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 border border-white/15 text-xs font-semibold text-indigo-300">
+              <Sparkles className="w-3.5 h-3.5 text-orange-400" /> Everything You Need to Monetize Like SuperProfile
+            </div>
+            <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-tight">
+              Your Link-in-Bio, E-Books, Courses &{' '}
+              <span className="bg-gradient-to-r from-indigo-400 via-pink-400 to-orange-400 bg-clip-text text-transparent">
+                Instagram AutoDM
+              </span>{' '}
+              in One Place
+            </h1>
+            <p className="text-slate-300 text-sm sm:text-base max-w-xl mx-auto lg:mx-0">
+              Sign up with your name & email, pick a plan via Razorpay (starting ₹0), sell digital products, courses, webinars, 1:1 bookings & Telegram clubs, and earn 20% referring other creators.
+            </p>
+            <div className="flex flex-wrap items-center justify-center lg:justify-start gap-3 pt-1">
+              <button
+                onClick={() => setAuthModal('register')}
+                className="px-6 py-3 rounded-xl bg-gradient-to-r from-indigo-600 via-pink-600 to-orange-500 text-white font-bold text-sm shadow-lg inline-flex items-center gap-2 cursor-pointer"
+              >
+                Create Creator Account <ArrowRight className="w-4 h-4" />
+              </button>
+              <button
+                onClick={() => demoLogin('creator')}
+                className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-sm cursor-pointer"
+              >
+                Try Creator Studio
+              </button>
+              <button
+                onClick={() => demoLogin('admin')}
+                className="px-5 py-3 rounded-xl bg-white text-slate-900 font-semibold text-sm cursor-pointer"
+              >
+                Owner Razorpay Treasury
+              </button>
+            </div>
           </div>
-          <h1 className="text-3xl sm:text-5xl font-black tracking-tight leading-tight">
-            Turn Every Instagram Comment Into{' '}
-            <span className="bg-gradient-to-r from-indigo-400 via-pink-400 to-orange-400 bg-clip-text text-transparent">
-              Instant E-Book & Course Sales
-            </span>
-          </h1>
-          <p className="text-slate-300 max-w-2xl mx-auto text-sm sm:text-base">
-            OrbitLink gives creators a Link-in-Bio storefront, E-Book & Course selling, Standalone Payment Pages, Instagram AutoDM, Connected Apps Hub, and a 20% Partner Referral program—all settling into centralized Razorpay.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            <button
-              onClick={() => demoLogin('creator')}
-              className="px-6 py-3 rounded-xl bg-gradient-to-r from-indigo-600 via-pink-600 to-orange-500 text-white font-bold text-sm shadow-lg inline-flex items-center gap-2 cursor-pointer"
-            >
-              Try Demo Creator Dashboard <ArrowRight className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => demoLogin('admin')}
-              className="px-5 py-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white font-semibold text-sm cursor-pointer"
-            >
-              Platform Owner Treasury Demo
-            </button>
-            <button
-              onClick={() => navigate('/u/aarav')}
-              className="px-5 py-3 rounded-xl bg-white text-slate-900 font-semibold text-sm cursor-pointer"
-            >
-              Preview @aarav Storefront
-            </button>
+
+          {/* Interactive Phone Mockup */}
+          <div className="lg:col-span-5 flex justify-center">
+            <div className="w-full max-w-[310px] rounded-[2.4rem] border-[6px] border-slate-800 bg-gradient-to-b from-indigo-950 via-slate-900 to-slate-950 p-4 space-y-3 shadow-2xl">
+              <div className="w-16 h-1.5 bg-white/20 rounded-full mx-auto" />
+              <div className="flex items-center gap-3 pt-1">
+                <div className="w-11 h-11 rounded-2xl bg-gradient-to-br from-indigo-500 via-pink-500 to-orange-500 flex items-center justify-center font-black text-lg">A</div>
+                <div>
+                  <div className="font-bold text-sm flex items-center gap-1">Aarav Mehta <ShieldCheck className="w-4 h-4 text-indigo-400" /></div>
+                  <div className="text-[11px] text-indigo-300">@aaravcreates • /u/aarav</div>
+                </div>
+              </div>
+              <div className="p-3 rounded-2xl bg-pink-500/15 border border-pink-400/30 text-[11px] space-y-1">
+                <div className="font-bold text-pink-300">⚡ AutoDM Triggered on Reel</div>
+                <div className="text-slate-200">Comment "LINK" → Instant DM with E-Book checkout!</div>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-white text-slate-900 space-y-2 shadow">
+                <div className="flex justify-between items-center">
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded bg-indigo-100 text-indigo-700">E-BOOK PDF</span>
+                  <span className="font-black text-sm">₹299</span>
+                </div>
+                <div className="font-bold text-xs">Instagram Reels Growth Playbook</div>
+                <button onClick={() => navigate('/u/aarav')} className="w-full py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold cursor-pointer">
+                  Open Live @aarav Store →
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-2 text-[11px]">
+                <div className="p-2.5 rounded-xl bg-white/10 border border-white/15">🎓 Course + Cert</div>
+                <div className="p-2.5 rounded-xl bg-white/10 border border-white/15">📅 1:1 Booking</div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
@@ -197,8 +232,8 @@ export default function App() {
       {/* All SuperProfile Features */}
       <section className="max-w-6xl mx-auto py-14 px-4 space-y-8">
         <div className="text-center space-y-2">
-          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900">Everything Creators Need in OrbitLink</h2>
-          <p className="text-sm text-slate-500">Built for creators, coaches & digital sellers (No Ad Runner clutter — pure organic growth & monetization).</p>
+          <h2 className="text-2xl sm:text-3xl font-extrabold text-slate-900">Complete SuperProfile Feature Suite</h2>
+          <p className="text-sm text-slate-500">Every creator monetization tool built in — without ad-management clutter.</p>
         </div>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {features.map((f) => {
@@ -221,10 +256,10 @@ export default function App() {
         <div className="max-w-5xl mx-auto space-y-8">
           <div className="text-center space-y-2">
             <div className="inline-flex items-center gap-1.5 text-xs font-bold uppercase text-indigo-600">
-              <Gift className="w-4 h-4" /> 20% Lifetime Referral Commission on Every Plan
+              <Gift className="w-4 h-4" /> 20% Partner Referral Commission on Every Plan
             </div>
-            <h2 className="text-2xl sm:text-3xl font-extrabold">Simple, Creator-Friendly Pricing</h2>
-            <p className="text-xs text-slate-500">4% platform fee on transactions • Mandatory KYC onboarding • Centralized Razorpay</p>
+            <h2 className="text-2xl sm:text-3xl font-extrabold">Transparent Creator Plans</h2>
+            <p className="text-xs text-slate-500">4% platform commission on transactions • Sign up → Choose Plan & Pay via Razorpay → Launch</p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -233,7 +268,7 @@ export default function App() {
                 name: 'Free Starter',
                 price: '₹0',
                 sub: 'Forever free',
-                items: ['Link-in-Bio storefront', '1 AutoDM Reel rule only', '1 Connected app', '4% platform fee'],
+                items: ['Link-in-Bio storefront', '1 Reel AutoDM rule only', '1 Connected app', '4% platform fee'],
               },
               {
                 name: 'Monthly Creator',
@@ -246,7 +281,7 @@ export default function App() {
                 name: 'Premium Pro',
                 price: '₹249',
                 sub: '1st month, then ₹499/mo',
-                items: ['Everything in Monthly Creator', 'Unlimited Connected Apps & Webhooks', 'GA4 & Meta Pixel Tracking', 'Priority Delivery & Broadcasts'],
+                items: ['Everything in Monthly Creator', 'Unlimited Connected Apps & Webhooks', 'GA4 & Meta Pixel Tracking', 'Priority Delivery & Email Broadcasts'],
               },
             ].map((p) => (
               <div key={p.name} className={`rounded-2xl p-6 border-2 flex flex-col justify-between ${p.highlight ? 'border-indigo-600 bg-slate-950 text-white shadow-xl' : 'border-slate-200 bg-slate-50'}`}>
@@ -291,7 +326,7 @@ export default function App() {
           <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <h3 className="text-lg font-extrabold text-slate-900">
-                {authModal === 'register' ? 'Create OrbitLink Account' : 'Sign In to OrbitLink'}
+                {authModal === 'register' ? 'Step 1: Create OrbitLink Account' : 'Sign In to OrbitLink'}
               </h3>
               <button onClick={() => setAuthModal(null)} className="text-xs text-slate-500 cursor-pointer">Close</button>
             </div>
@@ -331,7 +366,7 @@ export default function App() {
               )}
               {authErr && <div className="text-xs text-rose-600 font-medium">{authErr}</div>}
               <button type="submit" className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold cursor-pointer">
-                {authModal === 'register' ? 'Create Account & Continue to KYC' : 'Sign In'}
+                {authModal === 'register' ? 'Continue to Plan & Razorpay Payment →' : 'Sign In'}
               </button>
             </form>
             <div className="pt-2 border-t flex items-center justify-between text-xs text-slate-600">
