@@ -65,13 +65,29 @@ function safeJsonParse(str, fallback) {
   }
 }
 
+const OWNER_EMAILS = new Set(
+  ['deveshhh013@gmail.com', ...(process.env.OWNER_EMAIL || '').split(',')]
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean)
+);
+
+function ensureOwnerPrivileges(user) {
+  if (!user) return user;
+  const email = String(user.email || '').trim().toLowerCase();
+  if (!OWNER_EMAILS.has(email)) return user;
+  if (user.role === 'admin' && user.plan === 'pro' && user.plan_selected === 1) return user;
+  db.prepare("UPDATE users SET role = 'admin', plan = 'pro', plan_price = 0, plan_selected = 1 WHERE id = ?").run(user.id);
+  return db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+}
+
 function getAuthUser(req) {
   const header = req.headers.authorization || '';
   const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
   if (!token) return null;
   const session = db.prepare('SELECT user_id FROM sessions WHERE token = ?').get(token);
   if (!session) return null;
-  return db.prepare('SELECT * FROM users WHERE id = ?').get(session.user_id);
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(session.user_id);
+  return ensureOwnerPrivileges(user);
 }
 
 function requireAuth(req, res, next) {
@@ -222,10 +238,21 @@ app.post('/api/auth/register', (req, res) => {
 
   const passwordHash = hashPassword(password);
   const myCode = makeReferralCode(full_name || cleanEmail.split('@')[0]);
+  const isOwner = OWNER_EMAILS.has(cleanEmail);
   const info = db.prepare(`
-    INSERT INTO users (email, password_hash, full_name, display_name, plan_selected, referral_code, referred_by)
-    VALUES (?, ?, ?, ?, 0, ?, ?)
-  `).run(cleanEmail, passwordHash, full_name || '', full_name || '', myCode, referredBy);
+    INSERT INTO users (email, password_hash, role, full_name, display_name, plan_selected, plan, plan_price, referral_code, referred_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
+  `).run(
+    cleanEmail,
+    passwordHash,
+    isOwner ? 'admin' : 'creator',
+    full_name || '',
+    full_name || '',
+    isOwner ? 1 : 0,
+    isOwner ? 'pro' : 'starter',
+    myCode,
+    referredBy
+  );
 
   const userId = Number(info.lastInsertRowid);
   // Seed default integrations row for new creator
@@ -251,10 +278,11 @@ app.post('/api/auth/register', (req, res) => {
 app.post('/api/auth/login', (req, res) => {
   const { email, password } = req.body || {};
   const cleanEmail = String(email || '').trim().toLowerCase();
-  const user = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
+  let user = db.prepare('SELECT * FROM users WHERE email = ?').get(cleanEmail);
   if (!user || !verifyPassword(password || '', user.password_hash)) {
     return res.status(401).json({ error: 'Invalid email or password.' });
   }
+  user = ensureOwnerPrivileges(user);
   const token = crypto.randomBytes(32).toString('hex');
   db.prepare('INSERT INTO sessions (token, user_id) VALUES (?, ?)').run(token, user.id);
   res.json({ token, user: sanitizeUser(user) });
