@@ -968,6 +968,32 @@ app.post('/api/payments/verify', (req, res) => {
   });
 });
 
+function escapeXml(str) {
+  return String(str || '').replace(/[<>&'"]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '"': '&quot;' }[c]));
+}
+
+app.get('/robots.txt', (req, res) => {
+  const base = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+  res.type('text/plain').send(`User-agent: *\nAllow: /\nDisallow: /api/\nSitemap: ${base}/sitemap.xml\n`);
+});
+
+app.get('/sitemap.xml', (req, res) => {
+  const base = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
+  const creators = db.prepare("SELECT username FROM users WHERE username IS NOT NULL AND username != '' AND kyc_completed = 1").all();
+  const prods = db.prepare('SELECT slug FROM products WHERE active = 1').all();
+  const urls = [
+    `${base}/`,
+    `${base}/privacy`,
+    `${base}/terms`,
+    ...creators.map((c) => `${base}/u/${encodeURIComponent(c.username)}`),
+    ...prods.map((p) => `${base}/p/${encodeURIComponent(p.slug)}`),
+  ];
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls
+    .map((u) => `  <url><loc>${escapeXml(u)}</loc></url>`)
+    .join('\n')}\n</urlset>\n`;
+  res.type('application/xml').send(xml);
+});
+
 // Serve built Vite SPA in production
 const distDir = path.join(__dirname, '..', 'dist');
 if (fs.existsSync(distDir)) {
