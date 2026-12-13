@@ -699,7 +699,25 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                 </select>
                 <input placeholder="Target Reel / Post" value={newAuto.post_label} onChange={(e) => setNewAuto({ ...newAuto, post_label: e.target.value })} className="rounded-xl border border-slate-300 px-3 py-2 text-sm" />
               </div>
-              <input placeholder="Trigger Keywords (GUIDE, LINK)" value={newAuto.keywords} onChange={(e) => setNewAuto({ ...newAuto, keywords: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewAuto({ ...newAuto, match_any: false })}
+                  className={`py-2 px-3 rounded-xl border text-xs font-semibold cursor-pointer ${!newAuto.match_any ? 'border-indigo-600 bg-indigo-50 text-indigo-700' : 'border-slate-200 text-slate-600'}`}
+                >
+                  Specific Keywords
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNewAuto({ ...newAuto, match_any: true })}
+                  className={`py-2 px-3 rounded-xl border text-xs font-semibold cursor-pointer ${newAuto.match_any ? 'border-indigo-600 bg-indigo-50 text-indigo-700' : 'border-slate-200 text-slate-600'}`}
+                >
+                  Any Comment / Any Word
+                </button>
+              </div>
+              {!newAuto.match_any && (
+                <input required placeholder="Trigger Keywords (e.g. GUIDE, LINK, PRICE)" value={newAuto.keywords} onChange={(e) => setNewAuto({ ...newAuto, keywords: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+              )}
               <input placeholder="Public Comment Reply" value={newAuto.public_reply} onChange={(e) => setNewAuto({ ...newAuto, public_reply: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
               <textarea required rows={2} placeholder="DM Message (use {{username}})" value={newAuto.dm_message} onChange={(e) => setNewAuto({ ...newAuto, dm_message: e.target.value })} className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
               <div className="grid grid-cols-2 gap-2.5">
@@ -720,7 +738,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
                   <div key={a.id} className="p-3 rounded-xl bg-slate-50 border text-xs flex items-center justify-between gap-2">
                     <div>
                       <div className="font-bold">{a.name} <span className="text-indigo-600">({a.trigger_type})</span></div>
-                      <div className="text-slate-500">Keywords: {a.keywords || 'ANY'} • {a.triggered_count} sent</div>
+                      <div className="text-slate-500">Trigger: {a.match_any ? 'ANY COMMENT / RANDOM WORD' : (a.keywords || 'ANY')} • {a.triggered_count} sent</div>
                     </div>
                     <div className="flex items-center gap-2">
                       <button type="button" onClick={() => api(`/api/automations/${a.id}/toggle`, { method: 'PATCH' }).then(refreshAll)} className={`px-2 py-1 rounded-lg font-semibold cursor-pointer ${a.active ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-200 text-slate-600'}`}>
@@ -738,7 +756,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
               <div className="bg-white rounded-2xl border border-slate-200 p-5 space-y-2.5 shadow-sm">
                 <div className="text-xs font-extrabold uppercase text-slate-500">Live Instagram Flow Sequence</div>
                 <div className="space-y-2 text-xs">
-                  <div className="p-2.5 rounded-xl bg-pink-50 border border-pink-200">1. Trigger ({newAuto.trigger_type}): <strong>{newAuto.keywords || 'Any comment'}</strong></div>
+                  <div className="p-2.5 rounded-xl bg-pink-50 border border-pink-200">1. Trigger ({newAuto.trigger_type}): <strong>{newAuto.match_any ? 'Any comment / random word' : (newAuto.keywords || 'Specific keyword')}</strong></div>
                   {newAuto.public_reply && <div className="p-2.5 rounded-xl bg-slate-50 border">2. Public Comment Reply: "{newAuto.public_reply}"</div>}
                   {newAuto.follow_check && <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200">3. Follow-Check Gate: Prompts user to follow first</div>}
                   {newAuto.collect_email && <div className="p-2.5 rounded-xl bg-teal-50 border border-teal-200">4. Lead Capture: Collects email in DM</div>}
