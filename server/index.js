@@ -22,6 +22,16 @@ const { db, uploadsDir, hashPassword, verifyPassword, makeReferralCode } = requi
 const app = express();
 app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT || 3000);
+app.get('/webhook', (req, res) => {
+  const mode = req.query['hub.mode'];
+  const token = req.query['hub.verify_token'];
+  const challenge = req.query['hub.challenge'];
+
+  if (mode === 'subscribe' && token === (process.env.META_VERIFY_TOKEN || process.env.VERIFY_TOKEN)) {
+    return res.status(200).send(challenge);
+  }
+  return res.sendStatus(403);
+});
 
 const PLANS = {
   starter: {
