@@ -34,6 +34,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
   const [igMedia, setIgMedia] = useState([]);
   const [igModalOpen, setIgModalOpen] = useState(false);
   const [igNewHandle, setIgNewHandle] = useState('');
+  const [igModalNotice, setIgModalNotice] = useState('');
   const [leadsData, setLeadsData] = useState({ leads: [], broadcasts: [] });
   const [communityMembers, setCommunityMembers] = useState([]);
   const [referrals, setReferrals] = useState({ referral_code: user.referral_code, commission_pct: 20, referred_users: [], commissions: [], total_earned: 0 });
@@ -171,14 +172,18 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
 
   async function startInstagramOAuth() {
     setErrMsg('');
+    setIgModalNotice('');
     try {
       const res = await api('/api/integrations/instagram/auth-url');
       if (res.configured && res.url) {
         window.location.href = res.url;
         return;
       }
-      notify(`Instagram OAuth Callback Ready: ${res.redirect_uri} — Add INSTAGRAM_APP_ID & INSTAGRAM_APP_SECRET in Render Environment for live 1-click Instagram.com login.`);
+      const msg = `Callback Ready: ${res.redirect_uri} — Add META_APP_ID & META_APP_SECRET (or INSTAGRAM_APP_ID & INSTAGRAM_APP_SECRET) in Environment.`;
+      setIgModalNotice(msg);
+      notify(msg);
     } catch (err) {
+      setIgModalNotice(err.message);
       setErrMsg(err.message);
     }
   }
@@ -1331,6 +1336,11 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
               >
                 Continue to Official Instagram.com Login →
               </button>
+              {igModalNotice && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs break-all">
+                  {igModalNotice}
+                </div>
+              )}
               <div className="relative flex items-center py-1">
                 <div className="flex-grow border-t border-slate-200" />
                 <span className="px-2 text-[11px] text-slate-400">OR ADD HANDLE FOR AUTODM</span>

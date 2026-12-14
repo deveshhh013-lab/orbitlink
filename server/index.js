@@ -2,9 +2,25 @@ const express = require('express');
 const path = require('node:path');
 const fs = require('node:fs');
 const crypto = require('node:crypto');
+
+// Load local .env without overriding host/Render environment variables
+const localEnvPath = path.join(__dirname, '..', '.env');
+if (fs.existsSync(localEnvPath)) {
+  for (const rawLine of fs.readFileSync(localEnvPath, 'utf8').split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = line.slice(0, eqIdx).trim();
+    const val = line.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+    if (key && !(key in process.env)) process.env[key] = val;
+  }
+}
+
 const { db, uploadsDir, hashPassword, verifyPassword, makeReferralCode } = require('./db');
 
 const app = express();
+app.set('trust proxy', 1);
 const PORT = Number(process.env.PORT || 3000);
 
 const PLANS = {
@@ -178,8 +194,9 @@ async function matchAndRunAutoDM(userId, { triggerType, igHandle, commentText, c
   if (igIntegration?.connected && igCfg.access_token && (commentId || senderId)) {
     try {
       const targetId = igCfg.ig_user_id || 'me';
+      const graphHost = igCfg.graph_host === 'facebook' ? 'https://graph.facebook.com' : 'https://graph.instagram.com';
       const recipient = commentId ? { comment_id: commentId } : { id: senderId };
-      const apiRes = await fetch(`https://graph.instagram.com/v21.0/${targetId}/messages`, {
+      const apiRes = await fetch(`${graphHost}/v21.0/${targetId}/messages`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${igCfg.access_token}`,
@@ -637,68 +654,153 @@ app.post('/api/webhooks/instagram', async (req, res) => {
   res.status(200).json({ received: true, processed });
 });
 
-// ---------- Direct Instagram Login OAuth (No Facebook Page Required) ----------
+// ---------- Meta Facebook Login & Direct Instagram Login OAuth ----------
 const igOauthStates = new Map();
 
+function getMetaOAuthConfig() {
+  const metaAppId = process.env.META_APP_ID;
+  const metaAppSecret = process.env.META_APP_SECRET;
+  const igAppId = process.env.INSTAGRAM_APP_ID;
+  const igAppSecret = process.env.INSTAGRAM_APP_SECRET;
+
+  if (metaAppId && metaAppSecret && (process.env.INSTAGRAM_LOGIN_MODE === 'facebook' || !igAppId || !igAppSecret)) {
+    return { mode: 'facebook', clientId: metaAppId, clientSecret: metaAppSecret };
+  }
+  if (igAppId && igAppSecret) {
+    return { mode: 'instagram', clientId: igAppId, clientSecret: igAppSecret };
+  }
+  return null;
+}
+
 app.get('/api/integrations/instagram/auth-url', requireAuth, (req, res) => {
-  const clientId = process.env.INSTAGRAM_APP_ID;
-  const clientSecret = process.env.INSTAGRAM_APP_SECRET;
+  const oauthCfg = getMetaOAuthConfig();
   const base = (process.env.APP_URL || `${req.protocol}://${req.get('host')}`).replace(/\/+$/, '');
   const redirectUri = `${base}/api/integrations/instagram/callback`;
-  if (!clientId || !clientSecret) {
+  if (!oauthCfg) {
     return res.json({
       configured: false,
       redirect_uri: redirectUri,
-      error: 'INSTAGRAM_APP_ID and INSTAGRAM_APP_SECRET are not set in Render Environment yet.',
+      error: 'META_APP_ID & META_APP_SECRET (or INSTAGRAM_APP_ID & INSTAGRAM_APP_SECRET) are not set in Environment yet.',
     });
   }
   const state = crypto.randomBytes(16).toString('hex');
-  igOauthStates.set(state, { userId: req.user.id, redirectUri, created: Date.now() });
-  const authUrl = `https://www.instagram.com/oauth/authorize?client_id=${encodeURIComponent(clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent('instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_messages')}&state=${state}`;
-  res.json({ configured: true, url: authUrl, redirect_uri: redirectUri });
+  igOauthStates.set(state, { userId: req.user.id, redirectUri, providerMode: oauthCfg.mode, created: Date.now() });
+
+  const authUrl = oauthCfg.mode === 'facebook'
+    ? `https://www.facebook.com/v21.0/dialog/oauth?client_id=${encodeURIComponent(oauthCfg.clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent('instagram_basic,instagram_content_publish,instagram_manage_comments,instagram_manage_messages,pages_show_list,pages_read_engagement')}&state=${state}`
+    : `https://www.instagram.com/oauth/authorize?client_id=${encodeURIComponent(oauthCfg.clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent('instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_messages')}&state=${state}`;
+
+  res.json({ configured: true, mode: oauthCfg.mode, url: authUrl, redirect_uri: redirectUri });
 });
 
 app.get('/api/integrations/instagram/callback', async (req, res) => {
-  const { code, state } = req.query;
+  const { code, state, error: oauthErr, error_description: oauthErrDesc } = req.query;
+  if (oauthErr) {
+    return res.status(400).send(`Meta login cancelled or failed: ${oauthErrDesc || oauthErr}`);
+  }
   const saved = igOauthStates.get(String(state || ''));
   if (!code || !saved) return res.status(400).send('Invalid or expired Instagram login state.');
   igOauthStates.delete(String(state));
 
+  const oauthCfg = getMetaOAuthConfig();
+  if (!oauthCfg) return res.status(500).send('Meta OAuth credentials are not configured on server.');
+
   try {
-    const form = new URLSearchParams({
-      client_id: process.env.INSTAGRAM_APP_ID || '',
-      client_secret: process.env.INSTAGRAM_APP_SECRET || '',
-      grant_type: 'authorization_code',
-      redirect_uri: saved.redirectUri,
-      code: String(code),
-    });
-    const tokenRes = await fetch('https://api.instagram.com/oauth/access_token', { method: 'POST', body: form });
-    const tokenData = await tokenRes.json();
-    if (!tokenRes.ok || !tokenData.access_token) {
-      return res.status(400).send('Instagram token exchange failed: ' + (tokenData.error_message || JSON.stringify(tokenData)));
-    }
-
-    let finalToken = tokenData.access_token;
-    try {
-      const longRes = await fetch(`https://graph.instagram.com/access_token?grant_type=ig_exchange_token&client_secret=${encodeURIComponent(process.env.INSTAGRAM_APP_SECRET || '')}&access_token=${encodeURIComponent(finalToken)}`);
-      const longData = await longRes.json();
-      if (longData.access_token) finalToken = longData.access_token;
-    } catch {
-      // Keep short-lived token if exchange fails
-    }
-
+    let finalToken = '';
     let igHandle = '@instagram_connected';
-    let igUserId = String(tokenData.user_id || '');
-    try {
-      const meRes = await fetch(`https://graph.instagram.com/me?fields=user_id,username&access_token=${encodeURIComponent(finalToken)}`);
-      const meData = await meRes.json();
-      if (meData.username) igHandle = `@${meData.username}`;
-      if (meData.user_id) igUserId = String(meData.user_id);
-    } catch {
-      // Fallback to user_id
+    let igUserId = '';
+    let graphHost = 'instagram';
+    let accountMode = 'oauth';
+
+    if (saved.providerMode === 'facebook') {
+      graphHost = 'facebook';
+      accountMode = 'facebook_oauth';
+      const tokenUrl = new URL('https://graph.facebook.com/v21.0/oauth/access_token');
+      tokenUrl.searchParams.set('client_id', oauthCfg.clientId);
+      tokenUrl.searchParams.set('redirect_uri', saved.redirectUri);
+      tokenUrl.searchParams.set('client_secret', oauthCfg.clientSecret);
+      tokenUrl.searchParams.set('code', String(code));
+
+      const tokenRes = await fetch(tokenUrl);
+      const tokenData = await tokenRes.json();
+      if (!tokenRes.ok || !tokenData.access_token) {
+        return res.status(400).send('Facebook token exchange failed: ' + (tokenData.error?.message || JSON.stringify(tokenData)));
+      }
+      finalToken = tokenData.access_token;
+
+      try {
+        const longUrl = new URL('https://graph.facebook.com/v21.0/oauth/access_token');
+        longUrl.searchParams.set('grant_type', 'fb_exchange_token');
+        longUrl.searchParams.set('client_id', oauthCfg.clientId);
+        longUrl.searchParams.set('client_secret', oauthCfg.clientSecret);
+        longUrl.searchParams.set('fb_exchange_token', finalToken);
+        const longRes = await fetch(longUrl);
+        const longData = await longRes.json();
+        if (longData.access_token) finalToken = longData.access_token;
+      } catch {
+        // Keep short-lived token if long-lived exchange fails
+      }
+
+      try {
+        const pagesRes = await fetch(`https://graph.facebook.com/v21.0/me/accounts?fields=id,name,access_token,instagram_business_account{id,username}&access_token=${encodeURIComponent(finalToken)}`);
+        const pagesData = await pagesRes.json();
+        const linkedPage = (pagesData.data || []).find((p) => p.instagram_business_account?.id);
+        if (linkedPage?.instagram_business_account) {
+          igUserId = String(linkedPage.instagram_business_account.id);
+          if (linkedPage.instagram_business_account.username) {
+            igHandle = `@${linkedPage.instagram_business_account.username}`;
+          }
+          if (linkedPage.access_token) finalToken = linkedPage.access_token;
+        } else {
+          const meRes = await fetch(`https://graph.facebook.com/v21.0/me?fields=id,name&access_token=${encodeURIComponent(finalToken)}`);
+          const meData = await meRes.json();
+          if (meData.id) igUserId = String(meData.id);
+          if (meData.name) igHandle = `@${slugify(meData.name)}`;
+        }
+      } catch {
+        // Fallback to default handle
+      }
+    } else {
+      const form = new URLSearchParams({
+        client_id: oauthCfg.clientId,
+        client_secret: oauthCfg.clientSecret,
+        grant_type: 'authorization_code',
+        redirect_uri: saved.redirectUri,
+        code: String(code),
+      });
+      const tokenRes = await fetch('https://api.instagram.com/oauth/access_token', { method: 'POST', body: form });
+      const tokenData = await tokenRes.json();
+      if (!tokenRes.ok || !tokenData.access_token) {
+        return res.status(400).send('Instagram token exchange failed: ' + (tokenData.error_message || JSON.stringify(tokenData)));
+      }
+
+      finalToken = tokenData.access_token;
+      try {
+        const longRes = await fetch(`https://graph.instagram.com/access_token?grant_type=ig_exchange_token&client_secret=${encodeURIComponent(oauthCfg.clientSecret)}&access_token=${encodeURIComponent(finalToken)}`);
+        const longData = await longRes.json();
+        if (longData.access_token) finalToken = longData.access_token;
+      } catch {
+        // Keep short-lived token if exchange fails
+      }
+
+      igUserId = String(tokenData.user_id || '');
+      try {
+        const meRes = await fetch(`https://graph.instagram.com/me?fields=user_id,username&access_token=${encodeURIComponent(finalToken)}`);
+        const meData = await meRes.json();
+        if (meData.username) igHandle = `@${meData.username}`;
+        if (meData.user_id) igUserId = String(meData.user_id);
+      } catch {
+        // Fallback to user_id
+      }
     }
 
-    const cfg = JSON.stringify({ handle: igHandle, ig_user_id: igUserId, access_token: finalToken, mode: 'Instagram Login OAuth' });
+    const cfg = JSON.stringify({
+      handle: igHandle,
+      ig_user_id: igUserId,
+      access_token: finalToken,
+      graph_host: graphHost,
+      mode: saved.providerMode === 'facebook' ? 'Facebook Login OAuth' : 'Instagram Login OAuth',
+    });
     const existing = db.prepare("SELECT id FROM integrations WHERE user_id = ? AND provider = 'instagram'").get(saved.userId);
     if (existing) {
       db.prepare("UPDATE integrations SET connected = 1, config_json = ?, updated_at = datetime('now') WHERE id = ?").run(cfg, existing.id);
@@ -706,9 +808,9 @@ app.get('/api/integrations/instagram/callback', async (req, res) => {
       db.prepare("INSERT INTO integrations (user_id, provider, label, connected, config_json) VALUES (?, 'instagram', 'Instagram', 1, ?)").run(saved.userId, cfg);
     }
     db.prepare(`
-      INSERT INTO ig_accounts (user_id, handle, ig_user_id, access_token, mode) VALUES (?, ?, ?, ?, 'oauth')
-      ON CONFLICT(user_id, handle) DO UPDATE SET ig_user_id = excluded.ig_user_id, access_token = excluded.access_token, mode = 'oauth'
-    `).run(saved.userId, igHandle, igUserId, finalToken);
+      INSERT INTO ig_accounts (user_id, handle, ig_user_id, access_token, mode) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(user_id, handle) DO UPDATE SET ig_user_id = excluded.ig_user_id, access_token = excluded.access_token, mode = excluded.mode
+    `).run(saved.userId, igHandle, igUserId, finalToken, accountMode);
     res.redirect('/?ig_connected=1');
   } catch (err) {
     res.status(500).send('Instagram OAuth error: ' + err.message);
@@ -850,7 +952,10 @@ app.get('/api/instagram-accounts/:id/media', requireAuth, async (req, res) => {
 
   if (acc.access_token) {
     try {
-      const mRes = await fetch(`https://graph.instagram.com/me/media?fields=id,caption,media_type,permalink&limit=15&access_token=${encodeURIComponent(acc.access_token)}`);
+      const mediaEndpoint = acc.mode === 'facebook_oauth' && acc.ig_user_id
+        ? `https://graph.facebook.com/v21.0/${encodeURIComponent(acc.ig_user_id)}/media?fields=id,caption,media_type,permalink&limit=15&access_token=${encodeURIComponent(acc.access_token)}`
+        : `https://graph.instagram.com/me/media?fields=id,caption,media_type,permalink&limit=15&access_token=${encodeURIComponent(acc.access_token)}`;
+      const mRes = await fetch(mediaEndpoint);
       const mData = await mRes.json();
       if (Array.isArray(mData.data)) {
         const items = mData.data.map((m) => ({
