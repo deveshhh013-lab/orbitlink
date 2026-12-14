@@ -660,14 +660,15 @@ const igOauthStates = new Map();
 function getMetaOAuthConfig() {
   const metaAppId = process.env.META_APP_ID;
   const metaAppSecret = process.env.META_APP_SECRET;
+  const metaConfigId = process.env.META_CONFIG_ID || '';
   const igAppId = process.env.INSTAGRAM_APP_ID;
   const igAppSecret = process.env.INSTAGRAM_APP_SECRET;
 
   if (metaAppId && metaAppSecret && (process.env.INSTAGRAM_LOGIN_MODE === 'facebook' || !igAppId || !igAppSecret)) {
-    return { mode: 'facebook', clientId: metaAppId, clientSecret: metaAppSecret };
+    return { mode: 'facebook', clientId: metaAppId, clientSecret: metaAppSecret, configId: metaConfigId };
   }
   if (igAppId && igAppSecret) {
-    return { mode: 'instagram', clientId: igAppId, clientSecret: igAppSecret };
+    return { mode: 'instagram', clientId: igAppId, clientSecret: igAppSecret, configId: '' };
   }
   return null;
 }
@@ -686,9 +687,23 @@ app.get('/api/integrations/instagram/auth-url', requireAuth, (req, res) => {
   const state = crypto.randomBytes(16).toString('hex');
   igOauthStates.set(state, { userId: req.user.id, redirectUri, providerMode: oauthCfg.mode, created: Date.now() });
 
-  const authUrl = oauthCfg.mode === 'facebook'
-    ? `https://www.facebook.com/v21.0/dialog/oauth?client_id=${encodeURIComponent(oauthCfg.clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent('instagram_basic,instagram_content_publish,instagram_manage_comments,instagram_manage_messages,pages_show_list,pages_read_engagement')}&state=${state}`
-    : `https://www.instagram.com/oauth/authorize?client_id=${encodeURIComponent(oauthCfg.clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent('instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_messages')}&state=${state}`;
+  let authUrl = '';
+  if (oauthCfg.mode === 'facebook') {
+    const u = new URL('https://www.facebook.com/v21.0/dialog/oauth');
+    u.searchParams.set('client_id', oauthCfg.clientId);
+    u.searchParams.set('redirect_uri', redirectUri);
+    u.searchParams.set('response_type', 'code');
+    u.searchParams.set('state', state);
+    if (oauthCfg.configId) {
+      u.searchParams.set('config_id', oauthCfg.configId);
+      u.searchParams.set('override_default_response_type', 'true');
+    } else {
+      u.searchParams.set('scope', 'instagram_basic,instagram_content_publish,instagram_manage_comments,instagram_manage_messages,pages_show_list,pages_read_engagement');
+    }
+    authUrl = u.toString();
+  } else {
+    authUrl = `https://www.instagram.com/oauth/authorize?client_id=${encodeURIComponent(oauthCfg.clientId)}&redirect_uri=${encodeURIComponent(redirectUri)}&response_type=code&scope=${encodeURIComponent('instagram_business_basic,instagram_business_manage_comments,instagram_business_manage_messages')}&state=${state}`;
+  }
 
   res.json({ configured: true, mode: oauthCfg.mode, url: authUrl, redirect_uri: redirectUri });
 });
