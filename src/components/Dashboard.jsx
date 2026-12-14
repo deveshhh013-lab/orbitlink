@@ -21,6 +21,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
   const [tab, setTab] = useState('overview');
   const [banner, setBanner] = useState('');
   const [errMsg, setErrMsg] = useState('');
+  const [igError, setIgError] = useState('');
   const [payingPlan, setPayingPlan] = useState('');
 
   const [dash, setDash] = useState({ stats: {}, orders: [] });
@@ -137,7 +138,12 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
     const params = new URLSearchParams(window.location.search);
     if (params.get('ig_connected') === '1') {
       setTab('apps');
-      notify('Instagram account connected via official Instagram Login!');
+      const handle = params.get('ig_handle') || '';
+      notify(`Instagram account ${handle} connected successfully!`.replace('  ', ' '));
+      window.history.replaceState({}, '', window.location.pathname);
+    } else if (params.get('ig_error')) {
+      setTab('apps');
+      setIgError(params.get('ig_error'));
       window.history.replaceState({}, '', window.location.pathname);
     }
   }, [user.id]);
@@ -172,6 +178,7 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
 
   async function startInstagramOAuth() {
     setErrMsg('');
+    setIgError('');
     setIgModalNotice('');
     try {
       const res = await api('/api/integrations/instagram/auth-url');
@@ -515,6 +522,19 @@ export default function Dashboard({ user, setUser, onLogout, navigate }) {
         )}
         {banner && <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm font-medium">{banner}</div>}
         {errMsg && <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium">{errMsg}</div>}
+        {igError && (
+          <div data-testid="ig-connect-error" className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-medium flex flex-col sm:flex-row sm:items-center gap-3">
+            <span className="flex-1">Instagram connect nahi hua: {igError}</span>
+            <div className="flex gap-2">
+              <button data-testid="ig-connect-retry" type="button" onClick={startInstagramOAuth} className="px-3 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-semibold cursor-pointer">
+                Dobara koshish karein
+              </button>
+              <button type="button" onClick={() => setIgError('')} className="px-3 py-2 rounded-xl bg-white border border-rose-200 text-xs font-semibold cursor-pointer">
+                Band karein
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* OVERVIEW */}
         {tab === 'overview' && (
